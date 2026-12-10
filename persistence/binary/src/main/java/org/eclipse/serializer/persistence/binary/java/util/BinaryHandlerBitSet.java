@@ -62,6 +62,16 @@ public class BinaryHandlerBitSet extends AbstractBinaryHandlerCustomNonReferenti
 	// methods //
 	////////////
 
+	/**
+	 * The declared field {@code wordsInUse} is not stored: the content is {@code sizeIsSticky} and the
+	 * {@code words} list, which is empty for a BitSet without words.
+	 */
+	@Override
+	public long membersPersistedLengthMinimum()
+	{
+		return BINARY_OFFSET_WORDS + Binary.toBinaryListTotalByteLength(0);
+	}
+
 	@Override
 	public void store(final Binary data, final BitSet instance, final long objectId, final PersistenceStoreHandler<Binary> handler)
 	{
