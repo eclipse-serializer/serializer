@@ -14,10 +14,13 @@ package org.eclipse.serializer.persistence.binary.java.lang;
  * #L%
  */
 
+import static org.eclipse.serializer.util.X.notNull;
+
 import org.eclipse.serializer.util.X;
 import org.eclipse.serializer.persistence.binary.types.AbstractBinaryHandlerCustom;
 import org.eclipse.serializer.persistence.binary.types.Binary;
 import org.eclipse.serializer.persistence.types.PersistenceReferenceLoader;
+import org.eclipse.serializer.persistence.types.PersistenceSizedArrayLengthController;
 import org.eclipse.serializer.persistence.types.PersistenceStoreHandler;
 
 public abstract class AbstractBinaryHandlerAbstractStringBuilder<B/*extends AbstractStringBuilder*/>
@@ -37,10 +40,26 @@ extends AbstractBinaryHandlerCustom<B>
 
 
 	///////////////////////////////////////////////////////////////////////////
+	// instance fields //
+	////////////////////
+	
+	private final PersistenceSizedArrayLengthController controller;
+	
+	
+	
+	///////////////////////////////////////////////////////////////////////////
 	// constructors //
 	/////////////////
 
 	public AbstractBinaryHandlerAbstractStringBuilder(final Class<B> type)
+	{
+		this(type, PersistenceSizedArrayLengthController.Unrestricted());
+	}
+
+	public AbstractBinaryHandlerAbstractStringBuilder(
+		final Class<B>                              type      ,
+		final PersistenceSizedArrayLengthController controller
+	)
 	{
 		super(
 			type,
@@ -49,6 +68,7 @@ extends AbstractBinaryHandlerCustom<B>
 				chars("value")
 			)
 		);
+		this.controller = notNull(controller);
 	}
 
 
@@ -77,7 +97,15 @@ extends AbstractBinaryHandlerCustom<B>
 	
 	protected final int readCapacity(final Binary data)
 	{
-		return X.checkArrayRange(data.read_long(OFFSET_CAPACITY));
+		/* The persisted capacity is a plain value that cannot be validated against the entity's byte length
+		 * (see Binary#getSizedArrayLength) and can be up to Integer.MAX_VALUE chars, regardless of the content.
+		 * Like for the sized-array handlers, the effective capacity is decided by the configured controller,
+		 * given the actual (byte-length-validated) char count.
+		 */
+		final int specifiedCapacity = X.checkArrayRange(data.read_long(OFFSET_CAPACITY));
+		final int actualCharCount   = X.checkArrayRange(data.getListElementCount(OFFSET_CHARS, Character.BYTES));
+		
+		return this.controller.controlArrayLength(specifiedCapacity, actualCharCount);
 	}
 	
 	protected final char[] readChars(final Binary data)

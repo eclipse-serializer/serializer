@@ -17,6 +17,7 @@ package org.eclipse.serializer.persistence.binary.org.eclipse.serializer.collect
 import static org.eclipse.serializer.util.X.notNull;
 
 import org.eclipse.serializer.collections.LimitList;
+import org.eclipse.serializer.persistence.binary.exceptions.BinaryPersistenceException;
 import org.eclipse.serializer.persistence.binary.types.AbstractBinaryHandlerCustomIterableSizedArray;
 import org.eclipse.serializer.persistence.binary.types.Binary;
 import org.eclipse.serializer.persistence.types.Persistence;
@@ -98,7 +99,21 @@ extends AbstractBinaryHandlerCustomIterableSizedArray<LimitList<?>>
 	@Override
 	public final LimitList<?> create(final Binary data, final PersistenceLoadHandler handler)
 	{
-		return new LimitList<>(this.determineArrayLength(data, BINARY_OFFSET_SIZED_ARRAY));
+		/* A LimitList's capacity is its limit, not a size hint: a smaller array would make add() fail beyond it.
+		 * So a limit the length controller does not grant is rejected instead of being silently reduced.
+		 */
+		final int specifiedLimit = data.getSizedArrayLength(BINARY_OFFSET_SIZED_ARRAY);
+		final int grantedLimit   = this.determineArrayLength(data, BINARY_OFFSET_SIZED_ARRAY);
+		if(grantedLimit < specifiedLimit)
+		{
+			throw new BinaryPersistenceException(
+				"LimitList with ObjectId " + data.getBuildItemObjectId()
+				+ ": limit " + specifiedLimit + " exceeds the limit " + grantedLimit
+				+ " granted by the sized array length controller."
+			);
+		}
+
+		return new LimitList<>(grantedLimit);
 	}
 
 	@Override

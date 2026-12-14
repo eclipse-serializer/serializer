@@ -66,6 +66,13 @@ import org.eclipse.serializer.util.iterables.GenericListIterator;
  * Also note that by being an extended collection, this implementation offers various functional and batch procedures
  * to maximize internal iteration potential, eliminating the need to use the external iteration
  * {@link Iterator} paradigm.
+ * <p>
+ * The capacity of a LimitList is its limit: it never grows, adding beyond it throws an exception. When loaded by the
+ * persistence layer, the limit is therefore restored as persisted, never reduced. If the length controller in use
+ * does not grant the persisted limit, loading the instance fails. This is the case for every limit larger than the
+ * element count under the {@code Fitting} sized array length controller, the default of the Serializer and of the
+ * communication layer, which allocate only what the actual elements require.
+ * To transfer a LimitList with unused capacity that way, copy its elements into a growing list type instead.
  *
  * @version 0.9, 2011-02-06
  */

@@ -105,10 +105,19 @@ public final class BinaryHandlerVector extends AbstractBinaryHandlerCustomIterab
 	@Override
 	public final Vector<?> create(final Binary bytes, final PersistenceLoadHandler idResolver)
 	{
-		// capacityIncrement can be any int value, even negative. So no validation can be done here.
+		/* capacityIncrement can be any int value, a non-positive one means doubling. A positive one is a growth
+		 * size, up to Integer.MAX_VALUE slots on the first growth after loading. Like the capacity, it is decided
+		 * by the controller, but stays positive to keep the growth policy (fixed steps instead of doubling).
+		 */
+		final int capacityIncrement = bytes.read_int(BINARY_OFFSET_CAPACITY_INCREMENT);
 		return new Vector<>(
 			1,
-			bytes.read_int(BINARY_OFFSET_CAPACITY_INCREMENT)
+			capacityIncrement <= 0
+				? capacityIncrement
+				: Math.max(1, this.controller().controlArrayLength(
+					capacityIncrement,
+					bytes.getSizedArrayElementCount(BINARY_OFFSET_SIZED_ARRAY)
+				))
 		);
 	}
 

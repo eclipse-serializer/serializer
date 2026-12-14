@@ -90,6 +90,29 @@ final class XCollectionsInternals
 	;
 	// CHECKSTYLE.ON: ConstantName
 	
+	/**
+	 * Lower bound for a hash density read from persisted data. A hash collection grows to about
+	 * {@code elementCount / hashDensity} slots, so a tiny positive density (which the collections accept)
+	 * would size the table of a few entries at up to 2^30 slots.
+	 */
+	static final float MINIMUM_HASH_DENSITY = 0.1f;
+	
+	/**
+	 * Returns a hash density to create a hash collection with: a positive persisted density below
+	 * {@link #MINIMUM_HASH_DENSITY} is raised to that bound, all other values (including NaN and non-positive
+	 * values, which the collections reject themselves) are returned unchanged.
+	 *
+	 * @param hashDensity the hash density read from persisted data
+	 * @return the bounded hash density
+	 */
+	static float boundHashDensity(final float hashDensity)
+	{
+		return hashDensity > 0f && hashDensity < MINIMUM_HASH_DENSITY
+			? MINIMUM_HASH_DENSITY
+			: hashDensity
+		;
+	}
+	
 	static long getFieldOffset(final Class<?> type, final String declaredFieldName)
 	{
 		// minimal algorithm, only for local use

@@ -23,6 +23,7 @@ import org.eclipse.serializer.collections.types.XEnum;
 import org.eclipse.serializer.collections.types.XMap;
 import org.eclipse.serializer.exceptions.MissingFoundationPartException;
 import org.eclipse.serializer.functional.InstanceDispatcherLogic;
+import org.eclipse.serializer.persistence.exceptions.PersistenceException;
 import org.eclipse.serializer.reference.ObjectSwizzling;
 import org.eclipse.serializer.reference.Reference;
 import org.eclipse.serializer.reflect.ClassLoaderProvider;
@@ -237,6 +238,12 @@ extends Cloneable<PersistenceFoundation<D, F>>,
 
 	public PersistenceTypeAnalyzer getTypeAnalyzer();
 	
+	/**
+	 * @return the filter deciding which classes named in received type information may be initialized,
+	 *         {@code null} for none.
+	 */
+	public PersistenceTypeFilter getTypeFilter();
+	
 	public PersistenceTypeResolver getTypeResolver();
 	
 	public ClassLoaderProvider getClassLoaderProvider();
@@ -326,6 +333,24 @@ extends Cloneable<PersistenceFoundation<D, F>>,
 	public F setTypeHandlerCreator(PersistenceTypeHandlerCreator<D> typeHandlerCreator);
 	
 	public F setTypeAnalyzer(PersistenceTypeAnalyzer typeAnalyzer);
+	
+	/**
+	 * Sets the filter deciding which classes named in received type information may be initialized,
+	 * see {@link PersistenceTypeFilter}. {@code null}, the default, means no filtering. Type information from a
+	 * source that is not trusted requires a filter.
+	 * <p>
+	 * Must be set before the type resolver, type handler ensurer or type definition creator is created, as they
+	 * apply the filter they were created with. Not effective with a custom type resolver, type handler ensurer or
+	 * type definition creator.
+	 *
+	 * @param typeFilter the type filter, may be {@code null}.
+	 *
+	 * @return this
+	 *
+	 * @throws PersistenceException if the type resolver, type handler ensurer or type definition creator has
+	 *         already been created.
+	 */
+	public F setTypeFilter(PersistenceTypeFilter typeFilter);
 	
 	public F setTypeResolver(PersistenceTypeResolver typeResolver);
 	
@@ -614,6 +639,7 @@ extends Cloneable<PersistenceFoundation<D, F>>,
 		private PersistenceTypeHandlerCreator<D>               typeHandlerCreator              ;
 		private PersistenceTypeAnalyzer                        typeAnalyzer                    ;
 		private PersistenceTypeResolver                        typeResolver                    ;
+		private PersistenceTypeFilter                          typeFilter                      ;
 		private ClassLoaderProvider                            classLoaderProvider             ;
 		private PersistenceTypeMismatchValidator<D>            typeMismatchValidator           ;
 		private PersistenceTypeDefinitionCreator               typeDefinitionCreator           ;
@@ -1150,6 +1176,12 @@ extends Cloneable<PersistenceFoundation<D, F>>,
 		}
 		
 		@Override
+		public PersistenceTypeFilter getTypeFilter()
+		{
+			return this.typeFilter;
+		}
+		
+		@Override
 		public PersistenceTypeResolver getTypeResolver()
 		{
 			if(this.typeResolver == null)
@@ -1607,6 +1639,21 @@ extends Cloneable<PersistenceFoundation<D, F>>,
 		public F setTypeAnalyzer(final PersistenceTypeAnalyzer typeAnalyzer)
 		{
 			this.typeAnalyzer = typeAnalyzer;
+			return this.$();
+		}
+		
+		@Override
+		public F setTypeFilter(final PersistenceTypeFilter typeFilter)
+		{
+			// these components apply the filter they were created with
+			if(this.typeResolver != null || this.typeHandlerEnsurer != null || this.typeDefinitionCreator != null)
+			{
+				throw new PersistenceException(
+					"The type filter must be set before the type resolver, type handler ensurer"
+					+ " and type definition creator are created."
+				);
+			}
+			this.typeFilter = typeFilter;
 			return this.$();
 		}
 		
@@ -2339,8 +2386,72 @@ extends Cloneable<PersistenceFoundation<D, F>>,
 		protected PersistenceTypeResolver ensureTypeResolver()
 		{
 			return PersistenceTypeResolver.New(
-				this.getClassLoaderProvider()
+				this.getClassLoaderProvider(),
+				this.effectiveTypeFilter()
 			);
+		}
+		
+		/**
+		 * @return the type filter to apply, accepting known types in addition to the set type filter,
+		 *         or {@code null} if no type filter is set.
+		 */
+		protected PersistenceTypeFilter effectiveTypeFilter()
+		{
+			final PersistenceTypeFilter typeFilter = this.getTypeFilter();
+			return typeFilter == null
+				? null
+				: type -> this.isKnownType(type) || typeFilter.isAllowed(type)
+			;
+		}
+		
+		/**
+		 * Types with a type handler are accepted by the type filter without being listed.
+		 * Reads the fields instead of the getters, because types are resolved while these
+		 * components are being created.
+		 *
+		 * @param type the type to check.
+		 *
+		 * @return whether the type has a type handler and is instantiated.
+		 */
+		protected boolean isKnownType(final Class<?> type)
+		{
+			// type information may register handlers for such types, which must not make them accepted
+			if(Persistence.isNeverInstantiated(type))
+			{
+				return false;
+			}
+			
+			final PersistenceCustomTypeHandlerRegistry<D> customTypeHandlerRegistry = this.customTypeHandlerRegistry;
+			if(customTypeHandlerRegistry != null && customTypeHandlerRegistry.knowsType(type))
+			{
+				return true;
+			}
+			
+			final PersistenceTypeHandlerRegistry<D> typeHandlerRegistry = this.typeHandlerRegistry;
+			if(typeHandlerRegistry == null)
+			{
+				return false;
+			}
+			
+			/*
+			 * The registry lock is taken before the dictionary manager's lock. A dictionary built outside the type
+			 * handler manager's initialization is parsed under the manager's lock only, so the registry lock must
+			 * not be taken then. The type is not known then, which rejects it unless the filter accepts it.
+			 */
+			final PersistenceTypeDictionaryManager typeDictionaryManager = this.typeDictionaryManager;
+			if(typeDictionaryManager != null
+				&& Thread.holdsLock(typeDictionaryManager)
+				&& !Thread.holdsLock(typeHandlerRegistry)
+			)
+			{
+				return false;
+			}
+			
+			// the registry is not self-synchronized, its users lock it
+			synchronized(typeHandlerRegistry)
+			{
+				return typeHandlerRegistry.lookupTypeHandler(type) != null;
+			}
 		}
 		
 		protected ClassLoaderProvider ensureClassLoaderProvider()
@@ -2359,7 +2470,8 @@ extends Cloneable<PersistenceFoundation<D, F>>,
 				this.getTypeAnalyzer(),
 				this.getLambdaTypeRecognizer(),
 				this.getAbstractTypeHandlerSearcher(),
-				this.getTypeHandlerCreator()
+				this.getTypeHandlerCreator(),
+				this.effectiveTypeFilter()
 			);
 		}
 
@@ -2389,7 +2501,17 @@ extends Cloneable<PersistenceFoundation<D, F>>,
 		
 		protected PersistenceTypeDefinitionCreator ensureTypeDefinitionCreator()
 		{
-			return PersistenceTypeDefinitionCreator.New();
+			final PersistenceTypeFilter typeFilter = this.effectiveTypeFilter();
+			if(typeFilter == null)
+			{
+				return PersistenceTypeDefinitionCreator.New();
+			}
+			
+			// built-in types must be known before type definitions are checked, also in a foundation that
+			// only compiles a type dictionary
+			this.getCustomTypeHandlerRegistry();
+			
+			return PersistenceTypeDefinitionCreator.New(typeFilter);
 		}
 
 		protected PersistenceTypeEvaluator ensureTypeEvaluatorPersistable()

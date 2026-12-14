@@ -61,6 +61,11 @@ extends AbstractBinaryHandlerCustomIterable<T>
 	// methods //
 	////////////
 	
+	protected final PersistenceSizedArrayLengthController controller()
+	{
+		return this.controller;
+	}
+
 	protected final int determineArrayLength(final Binary data, final long sizedArrayOffset)
 	{
 		final int specifiedLength      = data.getSizedArrayLength(sizedArrayOffset);

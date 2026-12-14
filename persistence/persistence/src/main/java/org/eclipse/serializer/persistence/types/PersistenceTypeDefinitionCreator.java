@@ -14,6 +14,8 @@ package org.eclipse.serializer.persistence.types;
  * #L%
  */
 
+import static org.eclipse.serializer.util.X.notNull;
+
 import org.eclipse.serializer.collections.types.XGettingEnum;
 
 /**
@@ -59,7 +61,20 @@ public interface PersistenceTypeDefinitionCreator
 	 */
 	public static PersistenceTypeDefinitionCreator.Default New()
 	{
-		return new PersistenceTypeDefinitionCreator.Default();
+		return new PersistenceTypeDefinitionCreator.Default(null);
+	}
+
+	/**
+	 * Creates a creator that delegates to {@link PersistenceTypeDefinition#New} for runtime types that pass
+	 * {@link Persistence#validateTypeAllowed(Class, PersistenceTypeFilter)}.
+	 *
+	 * @param typeFilter the effective type filter.
+	 *
+	 * @return a new default {@link PersistenceTypeDefinitionCreator}.
+	 */
+	public static PersistenceTypeDefinitionCreator.Default New(final PersistenceTypeFilter typeFilter)
+	{
+		return new PersistenceTypeDefinitionCreator.Default(notNull(typeFilter));
 	}
 
 	/**
@@ -68,12 +83,21 @@ public interface PersistenceTypeDefinitionCreator
 	public final class Default implements PersistenceTypeDefinitionCreator
 	{
 		///////////////////////////////////////////////////////////////////////////
+		// instance fields //
+		////////////////////
+		
+		private final PersistenceTypeFilter typeFilter;
+		
+		
+		
+		///////////////////////////////////////////////////////////////////////////
 		// constructors //
 		/////////////////
 		
-		Default()
+		Default(final PersistenceTypeFilter typeFilter)
 		{
 			super();
+			this.typeFilter = typeFilter;
 		}
 		
 		
@@ -92,6 +116,8 @@ public interface PersistenceTypeDefinitionCreator
 			final XGettingEnum<? extends PersistenceTypeDefinitionMember> instanceMembers
 		)
 		{
+			Persistence.validateTypeAllowed(runtimeType, this.typeFilter);
+			
 			return PersistenceTypeDefinition.New(typeId, typeName, runtimeTypeName, runtimeType, allMembers, instanceMembers);
 		}
 		

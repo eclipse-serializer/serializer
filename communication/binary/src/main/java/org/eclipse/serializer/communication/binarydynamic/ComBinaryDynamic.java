@@ -25,6 +25,32 @@ import org.eclipse.serializer.communication.types.ComHost;
 import org.eclipse.serializer.communication.types.ComHostChannelAcceptor;
 import org.eclipse.serializer.communication.types.ComPersistenceAdaptorCreator;
 
+/**
+ * Binary communication in which the peers exchange the type information of the types they send.
+ * <p>
+ * <b>Peers that are not trusted:</b> a host imports the type information every connecting client sends, before
+ * and during the connection. Without a type filter, a client decides which classes on the host's class path are
+ * initialized and instantiated, and their {@code hashCode}, {@code equals} or {@code compareTo} methods may be
+ * called with field values the client chose. A host reachable by clients that are not trusted requires a
+ * {@link org.eclipse.serializer.persistence.types.PersistenceTypeFilter}, set on the persistence foundation
+ * passed to the adaptor creator:
+ * <pre>{@code
+ * ComHost<ComConnection> host = ComBinaryDynamic.Foundation()
+ *     .setPersistenceAdaptorCreator(ComPersistenceAdaptorBinaryDynamic.Creator(
+ *         BinaryPersistenceFoundation.New().setTypeFilter(
+ *             PersistenceTypeFilter.New(ObjectInputFilter.Config.createFilter("com.example.dto.*;!*"))
+ *         )
+ *     ))
+ *     .setHostChannelAcceptor(acceptor)
+ *     .createHost();
+ * }</pre>
+ * The communication protocol's own message types are always accepted. With or without a filter, received type
+ * information is bounded: type id range and nesting depth, type handlers created per connection, and distinct
+ * type names for the whole JVM, see {@link org.eclipse.serializer.persistence.types.PersistenceForeignTypeImport}.
+ * <p>
+ * A client trusts its host: the type information of the host's type dictionary is not bounded by the number of
+ * type handlers it creates. A type filter set on the client still applies to it.
+ */
 public class ComBinaryDynamic
 {
 

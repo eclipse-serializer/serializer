@@ -55,7 +55,7 @@ extends AbstractBinaryHandlerCustomCollection<ConstHashEnum<?>>
 
 	private static float getBuildItemHashDensity(final Binary data)
 	{
-		return data.read_float(BINARY_OFFSET_HASH_DENSITY);
+		return XCollectionsInternals.boundHashDensity(data.read_float(BINARY_OFFSET_HASH_DENSITY));
 	}
 	
 	public static BinaryHandlerConstHashEnum New()

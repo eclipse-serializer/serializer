@@ -18,6 +18,8 @@ import org.eclipse.serializer.collections.BulkList;
 import org.eclipse.serializer.collections.EqHashEnum;
 import org.eclipse.serializer.collections.types.XGettingSequence;
 import org.eclipse.serializer.collections.types.XGettingTable;
+import org.eclipse.serializer.persistence.types.Persistence;
+import org.eclipse.serializer.persistence.types.PersistenceForeignTypeImport;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDefinition;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDefinitionCreator;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDefinitionMember;
@@ -40,6 +42,9 @@ public class ComTypeDefinitionBuilder
 	private final PersistenceTypeDefinitionCreator           typeDefinitionCreator          ;
 	private final PersistenceTypeDescriptionResolverProvider typeDescriptionResolverProvider;
 
+	// one builder per connection: its handshake and new type messages share the type handler limit
+	private final PersistenceForeignTypeImport               foreignTypeImport              ;
+	
 	
 	///////////////////////////////////////////////////////////////////////////
 	// constructors //
@@ -55,6 +60,7 @@ public class ComTypeDefinitionBuilder
 		this.typeDictionaryParser            = typeDictionaryParser           ;
 		this.typeDefinitionCreator           = typeDefinitionCreator          ;
 		this.typeDescriptionResolverProvider = typeDescriptionResolverProvider;
+		this.foreignTypeImport               = PersistenceForeignTypeImport.New();
 		
 	}
 
@@ -63,11 +69,20 @@ public class ComTypeDefinitionBuilder
 	// methods //
 	////////////
 	
+	/**
+	 * @return the import of received type information for the connection using this builder.
+	 */
+	public PersistenceForeignTypeImport foreignTypeImport()
+	{
+		return this.foreignTypeImport;
+	}
+	
 	public XGettingSequence<PersistenceTypeDefinition> buildTypeDefinitions(final String typeEntry)
 	{
 		final PersistenceTypeDescriptionResolver typeResolver = this.typeDescriptionResolverProvider.provideTypeDescriptionResolver();
 		
 		final XGettingSequence<? extends PersistenceTypeDictionaryEntry> entries = this.typeDictionaryParser.parseTypeDictionaryEntries(typeEntry);
+		entries.forEach(e -> Persistence.validateForeignTypeId(e.typeId()));
 		
 		final XGettingTable<Long, PersistenceTypeDictionaryEntry> uniqueTypeIdEntries = PersistenceTypeDictionaryBuilder.ensureUniqueTypeIds(entries);
 		

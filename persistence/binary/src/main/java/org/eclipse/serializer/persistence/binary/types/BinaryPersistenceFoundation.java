@@ -177,7 +177,9 @@ extends PersistenceFoundation<Binary, F>
 		@Override
 		public BinaryPersistenceFoundation.Default<F> Clone()
 		{
-			return new BinaryPersistenceFoundation.Default<>();
+			final BinaryPersistenceFoundation.Default<F> clone = new BinaryPersistenceFoundation.Default<>();
+			clone.setTypeFilter(this.getTypeFilter());
+			return clone;
 		}
 		
 		

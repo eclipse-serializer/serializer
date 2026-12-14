@@ -25,6 +25,7 @@ import org.eclipse.serializer.persistence.types.PersistenceLoader;
 import org.eclipse.serializer.persistence.types.PersistenceManager;
 import org.eclipse.serializer.persistence.types.PersistenceObjectIdProvider;
 import org.eclipse.serializer.persistence.types.PersistenceRootsProvider;
+import org.eclipse.serializer.persistence.types.PersistenceSizedArrayLengthController;
 import org.eclipse.serializer.persistence.types.PersistenceStorer;
 import org.eclipse.serializer.persistence.types.PersistenceStorer.CreationObserver;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDictionaryLoader;
@@ -213,7 +214,9 @@ public interface SerializerFoundation<F extends SerializerFoundation<?>> extends
 		@Override
 		public SerializerFoundation.Default<F> Clone()
 		{
-			return new SerializerFoundation.Default<>();
+			final SerializerFoundation.Default<F> clone = new SerializerFoundation.Default<>();
+			clone.setTypeFilter(this.getTypeFilter());
+			return clone;
 		}
 		
 		@Override
@@ -259,6 +262,16 @@ public interface SerializerFoundation<F extends SerializerFoundation<?>> extends
 		protected PersistenceRootsProvider<Binary> ensureRootsProviderInternal()
 		{
 			return PersistenceRootsProvider.Empty();
+		}
+		
+		@Override
+		protected PersistenceSizedArrayLengthController ensureSizedArrayLengthController()
+		{
+			/* Like the communication layer, allocate what the actual element count of sized arrays (and
+			 * StringBuilder/StringBuffer) requires, independent of the capacity the data specifies.
+			 * Unrestricted() restores the specified capacities.
+			 */
+			return PersistenceSizedArrayLengthController.Fitting();
 		}
 		
 		@Override

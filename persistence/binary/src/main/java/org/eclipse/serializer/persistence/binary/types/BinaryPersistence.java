@@ -256,6 +256,13 @@ public final class BinaryPersistence extends Persistence
 		final PersistenceTypeHandlerCreator<Binary>              typeHandlerCreator
 	)
 	{
+		/* Callers that only need the handlers' type descriptions pass no controller (e.g. the storage viewer).
+		 * The StringBuilder/StringBuffer handlers then keep the persisted capacities, as before they used one.
+		 */
+		final PersistenceSizedArrayLengthController stringBuilderController = controller != null
+			? controller
+			: PersistenceSizedArrayLengthController.Unrestricted()
+		;
 		final ConstList<? extends PersistenceTypeHandler<Binary, ?>> nativeHandlersValueTypes = ConstList.New(
 				BinaryHandlerPrimitive.New(byte   .class),
 				BinaryHandlerPrimitive.New(boolean.class),
@@ -279,9 +286,9 @@ public final class BinaryPersistence extends Persistence
 				BinaryHandlerVoid.New()     ,
 				BinaryHandlerObject.New()   ,
 
-				BinaryHandlerString.New()       ,
-				BinaryHandlerStringBuffer.New() ,
-				BinaryHandlerStringBuilder.New(),
+				BinaryHandlerString.New()                              ,
+				BinaryHandlerStringBuffer.New(stringBuilderController) ,
+				BinaryHandlerStringBuilder.New(stringBuilderController),
 
 				BinaryHandlerNativeArray_byte.New()   ,
 				BinaryHandlerNativeArray_boolean.New(),

@@ -21,6 +21,7 @@ import java.io.OutputStream;
 import java.lang.ref.Reference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
 import java.net.ServerSocket;
@@ -57,6 +58,7 @@ import org.eclipse.serializer.persistence.exceptions.PersistenceException;
 import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionConsistencyInvalidObjectId;
 import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionConsistencyInvalidTypeId;
 import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionTypeConsistencyDefinitionResolveTypeName;
+import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionTypeNotAllowed;
 import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionTypeNotPersistable;
 import org.eclipse.serializer.reference.Lazy;
 import org.eclipse.serializer.reference.Swizzling;
@@ -115,6 +117,16 @@ public class Persistence
 	static final long BOUND_CID      =  9_100_000_000_000_000_000L;
 	static final long BOUND_OID      =  START_CID_BASE;
 	static final long BOUND_TID      =  START_OID_BASE;
+
+	// Far below BOUND_TID: a received type id raises the local id counter, which must keep room for new types.
+	static final long BOUND_FOREIGN_TID = 1_000_000_000_000_000L;
+
+	// Type handlers created for received type information are never removed.
+	static final int MAX_FOREIGN_TYPE_HANDLERS = 10_000;
+
+	// The class loader keeps a lock object for every name it is asked for, for the life of the JVM.
+	static final int  MAX_FOREIGN_TYPE_NAMES      = 100_000   ;
+	static final long MAX_FOREIGN_TYPE_NAME_CHARS = 10_000_000L;
 
 	static final long START_CID_BYTE      = START_CID_BASE + 1_000;
 	static final long START_CID_BOOLEAN   = START_CID_BASE + 2_000;
@@ -651,6 +663,72 @@ public class Persistence
 	}
 
 	/**
+	 * Validates a type id received from another process (e.g. the type information of a serialized payload
+	 * or a communication peer), returning it unchanged. Throws otherwise.
+	 * <p>
+	 * The accepted range ends far below the type id range bound, because importing a type id raises the
+	 * local type id counter, which must keep room for assigning ids to new types.
+	 *
+	 * @param id the id to validate.
+	 *
+	 * @return the validated id.
+	 *
+	 * @throws PersistenceExceptionConsistencyInvalidTypeId if the value is out of range.
+	 */
+	public static long validateForeignTypeId(final long id) throws PersistenceExceptionConsistencyInvalidTypeId
+	{
+		if(id < FIRST_TID || id >= BOUND_FOREIGN_TID)
+		{
+			throw new PersistenceExceptionConsistencyInvalidTypeId(id);
+		}
+		return id;
+	}
+
+	/**
+	 * The maximum number of type handlers, legacy type handlers included, one receiver creates while importing
+	 * type information received from another process. Such handlers are never removed, so their number must be
+	 * bounded.
+	 * <p>
+	 * The bound is shared by all senders of one receiver (e.g. one {@code TypedSerializer} instance or one
+	 * communication connection). Once reached, type information that needs further handlers is rejected with
+	 * {@link org.eclipse.serializer.persistence.exceptions.PersistenceExceptionTypeHandlerLimit}; types already
+	 * imported keep working. A receiver serving senders that are not trusted should therefore not be shared
+	 * between them.
+	 *
+	 * @return the maximum number of type handlers created for received type information.
+	 */
+	public static int maximumForeignTypeHandlerCount()
+	{
+		return MAX_FOREIGN_TYPE_HANDLERS;
+	}
+
+	/**
+	 * The maximum number of distinct type names resolved in this JVM while importing type information received from
+	 * another process. The class loader keeps state for every name it is asked for, so their number must be bounded.
+	 * <p>
+	 * The bound is shared by all receivers in the JVM and is never reset. Once reached, type information naming
+	 * a type not resolved before is rejected with
+	 * {@link org.eclipse.serializer.persistence.exceptions.PersistenceExceptionTypeNameLimit} until the JVM is
+	 * restarted; names resolved before keep working. Local types, e.g. those of a storage, are not counted.
+	 *
+	 * @return the maximum number of type names resolved for received type information.
+	 */
+	public static int maximumForeignTypeNameCount()
+	{
+		return MAX_FOREIGN_TYPE_NAMES;
+	}
+
+	/**
+	 * The maximum total length of the distinct type names counted by {@link #maximumForeignTypeNameCount()}.
+	 *
+	 * @return the maximum number of characters of type names resolved for received type information.
+	 */
+	public static long maximumForeignTypeNameCharCount()
+	{
+		return MAX_FOREIGN_TYPE_NAME_CHARS;
+	}
+
+	/**
 	 * Applies {@code iterator} to every element of {@code array}.
 	 *
 	 * @param iterator the function to apply.
@@ -1162,11 +1240,41 @@ public class Persistence
 	 *
 	 * @throws UnsupportedOperationException if the resolved declared type is not a declared enum.
 	 */
-	@SuppressWarnings({ "unchecked", "rawtypes" }) // type safety guaranteed by the passed typename. The typename String "is" the T.
 	public static <T> Class<T> resolveEnumeratedClassIdentifierSeparatedType(
 		final String      typeName   ,
 		final ClassLoader classLoader,
 		final String      substituteClassIdentifierSeparator
+	)
+	{
+		return resolveEnumeratedClassIdentifierSeparatedType(
+			typeName,
+			classLoader,
+			substituteClassIdentifierSeparator,
+			null
+		);
+	}
+
+	/**
+	 * Like {@link #resolveEnumeratedClassIdentifierSeparatedType(String, ClassLoader, String)}, checking the
+	 * declared enum against the passed type filter before its constants are accessed.
+	 *
+	 * @param <T>                                the inferred type.
+	 * @param typeName                           the encoded type name.
+	 * @param classLoader                        the class loader to use when resolving the declared enum.
+	 * @param substituteClassIdentifierSeparator the separator used in the encoding.
+	 * @param typeFilter                         the effective type filter, {@code null} for none.
+	 *
+	 * @return the resolved sub-enum class, or {@code null} if the name is not in the encoded form.
+	 *
+	 * @throws UnsupportedOperationException if the resolved declared type is not a declared enum.
+	 * @throws PersistenceExceptionTypeNotAllowed if the declared enum is not accepted by the type filter.
+	 */
+	@SuppressWarnings({ "unchecked", "rawtypes" }) // type safety guaranteed by the passed typename. The typename String "is" the T.
+	public static <T> Class<T> resolveEnumeratedClassIdentifierSeparatedType(
+		final String                typeName                          ,
+		final ClassLoader           classLoader                       ,
+		final String                substituteClassIdentifierSeparator,
+		final PersistenceTypeFilter typeFilter
 	)
 	{
 		// there can only be one at the most, so a simple indexOf is sufficient.
@@ -1177,7 +1285,13 @@ public class Persistence
 		}
 
 		final String properTypeName = typeName.substring(0, sepIndex);
-		final Class<?> type = resolveType(properTypeName, classLoader, substituteClassIdentifierSeparator);
+		final Class<?> type = resolveType(properTypeName, classLoader, substituteClassIdentifierSeparator, typeFilter);
+
+		// Enum.valueOf initializes the enum, so being abstract is not enough to accept it
+		if(typeFilter != null && !typeFilter.isAllowed(type))
+		{
+			throw new PersistenceExceptionTypeNotAllowed(properTypeName);
+		}
 
 		if(!XReflect.isDeclaredEnum(type))
 		{
@@ -1226,17 +1340,49 @@ public class Persistence
 	 * @throws PersistenceExceptionTypeConsistencyDefinitionResolveTypeName if the name cannot be
 	 *         resolved.
 	 */
-	@SuppressWarnings("unchecked") // type safety guaranteed by the passed typename. The typename String "is" the T.
 	public static <T> Class<T> resolveType(
 		final String      typeName   ,
 		final ClassLoader classLoader,
 		final String      substituteClassIdentifierSeparator
 	)
 	{
+		return resolveType(typeName, classLoader, substituteClassIdentifierSeparator, null);
+	}
+
+	/**
+	 * Like {@link #resolveType(String, ClassLoader, String)}, deciding by the passed type filter whether the
+	 * named class may be initialized. Without a filter, the class is resolved as by
+	 * {@link #resolveType(String, ClassLoader, String)}.
+	 * <p>
+	 * With a filter, the class is loaded without being initialized and initialized only if
+	 * {@link #isTypeAllowed(Class, PersistenceTypeFilter)}. A sub-enum is resolved only if its declared enum
+	 * is accepted, as resolving it initializes the enum.
+	 *
+	 * @param <T>                                the inferred type.
+	 * @param typeName                           the type name to resolve.
+	 * @param classLoader                        the class loader to use.
+	 * @param substituteClassIdentifierSeparator the separator to use for sub-enum decoding.
+	 * @param typeFilter                         the effective type filter, {@code null} for none.
+	 *
+	 * @return the resolved class.
+	 *
+	 * @throws PersistenceExceptionTypeConsistencyDefinitionResolveTypeName if the name cannot be
+	 *         resolved.
+	 * @throws PersistenceExceptionTypeNotAllowed if a sub-enum is named whose declared enum is not accepted.
+	 */
+	@SuppressWarnings("unchecked") // type safety guaranteed by the passed typename. The typename String "is" the T.
+	public static <T> Class<T> resolveType(
+		final String                typeName                          ,
+		final ClassLoader           classLoader                       ,
+		final String                substituteClassIdentifierSeparator,
+		final PersistenceTypeFilter typeFilter
+	)
+	{
 		final Class<?> c = resolveEnumeratedClassIdentifierSeparatedType(
 			typeName,
 			classLoader,
-			substituteClassIdentifierSeparator
+			substituteClassIdentifierSeparator,
+			typeFilter
 		);
 		if(c != null)
 		{
@@ -1245,12 +1391,134 @@ public class Persistence
 
 		try
 		{
-			return (Class<T>)XReflect.resolveType(typeName, classLoader);
+			return (Class<T>)(typeFilter == null
+				? XReflect.resolveType(typeName, classLoader)
+				: resolveFilteredType(typeName, classLoader, typeFilter)
+			);
 		}
 		catch(final ClassNotFoundException e)
 		{
 			throw new PersistenceExceptionTypeConsistencyDefinitionResolveTypeName(typeName, e);
 		}
+	}
+
+	private static Class<?> resolveFilteredType(
+		final String                typeName   ,
+		final ClassLoader           classLoader,
+		final PersistenceTypeFilter typeFilter
+	)
+		throws ClassNotFoundException
+	{
+		final Class<?> primitiveType = XReflect.tryResolvePrimitiveType(typeName);
+		if(primitiveType != null)
+		{
+			return primitiveType;
+		}
+
+		// loading without initializing runs no code of the loaded class
+		final Class<?> type = Class.forName(typeName, false, classLoader);
+
+		return isTypeAllowed(type, typeFilter)
+			? Class.forName(typeName, true, classLoader)
+			: type
+		;
+	}
+
+	/**
+	 * @param type       the type to check.
+	 * @param typeFilter the effective type filter, {@code null} for none.
+	 *
+	 * @return whether the passed type may be initialized and instantiated: without a filter always, otherwise
+	 *         if its element type is primitive or accepted by the filter. A constant-specific enum body is
+	 *         decided by its enum.
+	 */
+	public static boolean isTypeAllowed(final Class<?> type, final PersistenceTypeFilter typeFilter)
+	{
+		if(typeFilter == null)
+		{
+			return true;
+		}
+
+		final Class<?> filteredType = filteredType(type);
+		return filteredType.isPrimitive() || typeFilter.isAllowed(filteredType);
+	}
+
+	private static Class<?> filteredType(final Class<?> type)
+	{
+		Class<?> elementType = type;
+		while(elementType.isArray())
+		{
+			elementType = elementType.getComponentType();
+		}
+
+		// a constant-specific enum body is part of its enum
+		final Class<?> superclass = elementType.getSuperclass();
+		return superclass != null && superclass.isEnum()
+			? superclass
+			: elementType
+		;
+	}
+
+	/**
+	 * Ensures that a type defined by type information may be instantiated, see {@link PersistenceTypeFilter}.
+	 * Interfaces and abstract classes other than enums are never instantiated and pass.
+	 *
+	 * @param type       the defined type, may be {@code null}.
+	 * @param typeFilter the effective type filter, {@code null} for none.
+	 *
+	 * @throws PersistenceExceptionTypeNotAllowed if the passed type is not allowed.
+	 */
+	public static void validateTypeAllowed(final Class<?> type, final PersistenceTypeFilter typeFilter)
+	{
+		if(type == null || isTypeAllowed(type, typeFilter) || isNeverInstantiated(type))
+		{
+			return;
+		}
+
+		throw new PersistenceExceptionTypeNotAllowed(type.getName());
+	}
+
+	/**
+	 * @param type the type to check.
+	 *
+	 * @return whether no instance of the passed type, or of its element type, is ever created: interfaces and
+	 *         abstract classes other than enums.
+	 */
+	public static boolean isNeverInstantiated(final Class<?> type)
+	{
+		final Class<?> filteredType = filteredType(type);
+
+		// enum handlers read the constants, which initializes even an abstract enum
+		return !filteredType.isEnum()
+			&& (filteredType.isInterface() || Modifier.isAbstract(filteredType.getModifiers()))
+		;
+	}
+
+	/**
+	 * @param type the type to check.
+	 *
+	 * @return whether the passed type declares a method that {@link #searchProvidedTypeHandler} would call.
+	 */
+	public static boolean declaresTypeHandlerProvider(final Class<?> type)
+	{
+		for(final Method m : type.getDeclaredMethods())
+		{
+			if(isTypeHandlerProvider(m))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	private static boolean isTypeHandlerProvider(final Method m)
+	{
+		// only static, parameter-less methods returning an instance of PersistenceTypeHandler are admissible.
+		return XReflect.isStatic(m)
+			&& m.getParameterCount() == 0
+			&& PersistenceTypeHandler.class.isAssignableFrom(m.getReturnType())
+		;
 	}
 
 	/**
@@ -1265,9 +1533,32 @@ public class Persistence
 	 */
 	public static <T> Class<T> tryResolveType(final String typeName, final ClassLoader classLoader)
 	{
+		return tryResolveType(typeName, classLoader, null);
+	}
+
+	/**
+	 * Like {@link #tryResolveType(String, ClassLoader)}, deciding by the passed type filter as described for
+	 * {@link #resolveType(String, ClassLoader, String, PersistenceTypeFilter)}. A rejected sub-enum is not
+	 * treated as unresolvable: the rejection is thrown.
+	 *
+	 * @param <T>         the inferred type.
+	 * @param typeName    the type name to resolve.
+	 * @param classLoader the class loader to use.
+	 * @param typeFilter  the effective type filter, {@code null} for none.
+	 *
+	 * @return the resolved class, or {@code null} if unresolvable.
+	 *
+	 * @throws PersistenceExceptionTypeNotAllowed if a sub-enum is named whose declared enum is not accepted.
+	 */
+	public static <T> Class<T> tryResolveType(
+		final String                typeName   ,
+		final ClassLoader           classLoader,
+		final PersistenceTypeFilter typeFilter
+	)
+	{
 		try
 		{
-			return Persistence.resolveType(typeName, classLoader);
+			return Persistence.resolveType(typeName, classLoader, substituteClassIdentifierSeparator(), typeFilter);
 		}
 		catch(final PersistenceExceptionTypeConsistencyDefinitionResolveTypeName e)
 		{
@@ -1807,20 +2098,7 @@ public class Persistence
 		// ONLY declared methods of the specific type, not of super classes, since every class needs a specific handler
 		for(final Method m : entityType.getDeclaredMethods())
 		{
-			// only static methods are admissible.
-			if(!XReflect.isStatic(m))
-			{
-				continue;
-			}
-
-			// only parameter-less methods are admissible.
-			if(m.getParameterCount() != 0)
-			{
-				continue;
-			}
-
-			// only methods returning an instance of PersistenceTypeHandler are admissible.
-			if(!PersistenceTypeHandler.class.isAssignableFrom(m.getReturnType()))
+			if(!isTypeHandlerProvider(m))
 			{
 				continue;
 			}

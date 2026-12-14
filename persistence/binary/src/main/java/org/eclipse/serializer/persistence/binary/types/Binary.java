@@ -907,10 +907,14 @@ public abstract class Binary implements Chunk
 				
 	public final long getBinaryListTotalByteLength(final long listOffset)
 	{
+		this.validateListHeaderOffset(listOffset);
 		final long listTotalByteLength = this.get_longFromAddress(this.loadItemEntityContentAddress() + listOffset);
 		
 		// validation for safety AND security(!) reasons. E.g. to prevent reading beyond the entity data in memory.
-		if(this.loadItemEntityContentAddress() + listOffset + listTotalByteLength > this.getEntityBoundAddress())
+		// Compared as lengths, not addresses: a huge length would overflow the address sum.
+		if(listTotalByteLength < LIST_HEADER_LENGTH
+			|| listTotalByteLength > this.getLoadItemAvailableContentLength() - listOffset
+		)
 		{
 			throw new BinaryPersistenceExceptionInvalidList(
 				this.getBuildItemTotalLength(),
@@ -938,7 +942,12 @@ public abstract class Binary implements Chunk
 		final long listElementCount    = this.getBinaryListElementCountUnvalidating(listOffset);
 		
 		// validation for safety AND security(!) reasons. E.g. to prevent "Array Bombs", lists with fake element count.
+		// The count is checked before multiplying, as the product could overflow, e.g. (2^61 + 1) * 8 == 8.
+		// A byte length below the header (e.g. negative) would make that check overflow, too.
 		if(!this.isValidLoadItemContentLength(listOffset + listTotalByteLength)
+			|| listTotalByteLength < LIST_HEADER_LENGTH
+			|| listElementCount < 0
+			|| elementLength > 0 && listElementCount > (listTotalByteLength - LIST_HEADER_LENGTH) / elementLength
 			|| toBinaryListTotalByteLength(listElementCount * elementLength) != listTotalByteLength
 		)
 		{
@@ -958,7 +967,25 @@ public abstract class Binary implements Chunk
 	
 	public final long getBinaryListElementCountUnvalidating(final long listOffset)
 	{
+		// the count itself is not validated, but reading it must stay within the entity
+		this.validateListHeaderOffset(listOffset);
 		return this.get_longFromAddress(this.loadItemEntityContentAddress() + toBinaryListElementCountOffset(listOffset));
+	}
+
+	/*
+	 * A list's offset may depend on a preceding variable-length part (e.g. consecutive lists), so its header
+	 * must be checked to lie within the entity before it is read.
+	 */
+	private void validateListHeaderOffset(final long listOffset)
+	{
+		if(listOffset < 0 || listOffset > this.getLoadItemAvailableContentLength() - LIST_HEADER_LENGTH)
+		{
+			throw new BinaryPersistenceException(
+				"Binary list header at offset " + listOffset + " exceeds entity content length "
+				+ this.getLoadItemAvailableContentLength()
+				+ " (type id " + this.getBuildItemTypeId() + ", object id " + this.getBuildItemObjectId() + ")"
+			);
+		}
 	}
 	
 	public final long getListElementCount(final long listStartOffset, final int elementLength)
@@ -997,6 +1024,13 @@ public abstract class Binary implements Chunk
 		final long listTotalByteLength = this.getBinaryListTotalByteLength(listOffset);
 		final long listContentLength   = toBinaryListContentByteLength(listTotalByteLength);
 		final long bytesPerElement     = listContentLength / listElementCount;
+		// a negative count or one exceeding the content yields an element length <= 0 that would fit any content
+		if(bytesPerElement <= 0)
+		{
+			throw new BinaryPersistenceException(
+				"Invalid binary list element count " + listElementCount + " for content length " + listContentLength
+			);
+		}
 		if(bytesPerElement * listElementCount != listContentLength)
 		{
 			throw new BinaryPersistenceException("Non-constant binary list element length.");
@@ -2189,12 +2223,6 @@ public abstract class Binary implements Chunk
 	///////////////////////////////////////////////////////////////////////////
 	// internal methods //
 	/////////////////////
-	
-	final long getEntityBoundAddress()
-	{
-		// (06.09.2014 TM)TODO: test and comment if " + 0" gets eliminated by JIT
-		return this.loadItemEntityAddress() + this.get_longFromAddress(this.loadItemEntityAddress() + OFFSET_LEN);
-	}
 	
 	void storeEntityHeaderToAddress(
 		final long entityAddress    ,
