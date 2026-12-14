@@ -21,6 +21,7 @@ import org.eclipse.serializer.collections.BulkList;
 import org.eclipse.serializer.collections.types.XGettingSequence;
 import org.eclipse.serializer.math.XMath;
 import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionParser;
+import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionParserComplexNestingTooDeep;
 import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionParserIncompleteInput;
 import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionParserMissingComplexTypeDefinition;
 import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionParserMissingEnumName;
@@ -31,6 +32,8 @@ import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionParserM
 import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionParserMissingType;
 import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionParserMissingTypeBody;
 import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionParserMissingTypeId;
+import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionTypeNameLimit;
+import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionTypeNotAllowed;
 import org.eclipse.serializer.reflect.XReflect;
 import org.eclipse.serializer.util.Substituter;
 import org.eclipse.serializer.util.UtilStackTrace;
@@ -127,6 +130,15 @@ public interface PersistenceTypeDictionaryParser
 	implements PersistenceTypeDictionaryParser
 	{
 		// CHECKSTYLE.OFF: FinalParameters: parameter assignment required for performance reasons
+
+		///////////////////////////////////////////////////////////////////////////
+		// constants //
+		//////////////
+
+		// The parser recurses per complex nesting level. Real type definitions nest one or two levels.
+		static final int MAX_COMPLEX_NESTING_DEPTH = 32;
+
+
 
 		///////////////////////////////////////////////////////////////////////////
 		// static methods //
@@ -544,7 +556,7 @@ public interface PersistenceTypeDictionaryParser
 			final TypeMemberBuilder member
 		)
 		{
-			final int i = parseFieldVariableLength(input, iStart, iBound, member);
+			final int i = parseFieldVariableLength(input, iStart, iBound, member, 0);
 			if(i != iStart)
 			{
 				return i;
@@ -615,10 +627,11 @@ public interface PersistenceTypeDictionaryParser
 			final char[]                input ,
 			final int                   iStart,
 			final int                   iBound,
-			final AbstractMemberBuilder member
+			final AbstractMemberBuilder member,
+			final int                   depth
 		)
 		{
-			final int i = parseMemberComplexType(input, iStart, iBound, member);
+			final int i = parseMemberComplexType(input, iStart, iBound, member, depth);
 			if(i != iStart)
 			{
 				return i;
@@ -639,12 +652,17 @@ public interface PersistenceTypeDictionaryParser
 			final char[]                input ,
 			final int                   iStart,
 			final int                   iBound,
-			final AbstractMemberBuilder member
+			final AbstractMemberBuilder member,
+			final int                   depth
 		)
 		{
 			if(!equalsCharSequence(input, iStart, iBound, ARRAY_TYPE_COMPLEX))
 			{
 				return iStart;
+			}
+			if(depth >= MAX_COMPLEX_NESTING_DEPTH)
+			{
+				throw new PersistenceExceptionParserComplexNestingTooDeep(iStart, MAX_COMPLEX_NESTING_DEPTH);
 			}
 
 			int i = skipWhitespaces(input, iStart + ARRAY_TYPE_COMPLEX.length, iBound);
@@ -662,7 +680,7 @@ public interface PersistenceTypeDictionaryParser
 					break;
 				}
 				
-				i = parseNestedMember(input, i, iBound, nestedMemberBuilder);
+				i = parseNestedMember(input, i, iBound, nestedMemberBuilder, depth + 1);
 				member.nestedMembers.add(nestedMemberBuilder.buildGenericFieldMember());
 
 				// (11.05.2020 TM)NOTE: fix for priv#291
@@ -710,10 +728,11 @@ public interface PersistenceTypeDictionaryParser
 			final char[]                input ,
 			final int                   iStart,
 			final int                   iBound,
-			final AbstractMemberBuilder member
+			final AbstractMemberBuilder member,
+			final int                   depth
 		)
 		{
-			final int i = parseFieldVariableLength(input, iStart, iBound, member);
+			final int i = parseFieldVariableLength(input, iStart, iBound, member, depth);
 			if(i != iStart)
 			{
 				return i;
@@ -809,7 +828,8 @@ public interface PersistenceTypeDictionaryParser
 					input.length,
 					this.typeResolver       ,
 					this.fieldLengthResolver,
-					this.stringSubstitutor,
+					// received names, even rejected ones, must not accumulate in the long-lived substitutor
+					PersistenceForeignTypeImport.isActive() ? Substituter.New() : this.stringSubstitutor,
 					this.typeNameMapper,
 					entries
 				);
@@ -817,6 +837,16 @@ public interface PersistenceTypeDictionaryParser
 			catch(final ArrayIndexOutOfBoundsException e)
 			{
 				throw new PersistenceExceptionParserIncompleteInput(inputString.length(), e);
+			}
+			catch(final PersistenceExceptionTypeNotAllowed e)
+			{
+				// a filter decision, not a syntax error: keep it recognizable for the caller
+				throw e;
+			}
+			catch(final PersistenceExceptionTypeNameLimit e)
+			{
+				// a limit, not a syntax error: keep it recognizable for the caller
+				throw e;
 			}
 			catch(final PersistenceExceptionParser e)
 			{

@@ -53,7 +53,7 @@ public final class BinaryHandlerLinkedHashMap extends AbstractBinaryHandlerCusto
 
 	static final float getLoadFactor(final Binary bytes)
 	{
-		return bytes.read_float(BINARY_OFFSET_LOAD_FACTOR);
+		return SunJdk8Internals.boundLoadFactor(bytes.read_float(BINARY_OFFSET_LOAD_FACTOR));
 	}
 
 	static final boolean getAccessOrder(final Binary bytes)

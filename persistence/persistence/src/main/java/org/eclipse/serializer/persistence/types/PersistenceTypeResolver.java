@@ -14,6 +14,7 @@ package org.eclipse.serializer.persistence.types;
  * #L%
  */
 
+import static org.eclipse.serializer.util.X.mayNull;
 import static org.eclipse.serializer.util.X.notNull;
 
 import org.eclipse.serializer.reflect.ClassLoaderProvider;
@@ -62,7 +63,26 @@ public interface PersistenceTypeResolver
 	public static PersistenceTypeResolver New(final ClassLoaderProvider classLoaderProvider)
 	{
 		return new PersistenceTypeResolver.Default(
-			notNull(classLoaderProvider)
+			notNull(classLoaderProvider),
+			null
+		);
+	}
+	
+	/**
+	 * @param classLoaderProvider the provider of the class loaders to resolve types with.
+	 * @param typeFilter          the effective type filter, or {@code null} for none, see
+	 *                            {@link Persistence#resolveType(String, ClassLoader, String, PersistenceTypeFilter)}.
+	 *
+	 * @return a type resolver deciding by the passed type filter which classes may be initialized.
+	 */
+	public static PersistenceTypeResolver New(
+		final ClassLoaderProvider   classLoaderProvider,
+		final PersistenceTypeFilter typeFilter
+	)
+	{
+		return new PersistenceTypeResolver.Default(
+			notNull(classLoaderProvider),
+			mayNull(typeFilter)
 		);
 	}
 	
@@ -72,7 +92,8 @@ public interface PersistenceTypeResolver
 		// instance fields //
 		////////////////////
 		
-		private final ClassLoaderProvider classLoaderProvider;
+		private final ClassLoaderProvider   classLoaderProvider;
+		private final PersistenceTypeFilter typeFilter         ;
 		
 		
 		
@@ -80,10 +101,14 @@ public interface PersistenceTypeResolver
 		// constructors //
 		/////////////////
 		
-		Default(final ClassLoaderProvider classLoaderProvider)
+		Default(
+			final ClassLoaderProvider   classLoaderProvider,
+			final PersistenceTypeFilter typeFilter
+		)
 		{
 			super();
 			this.classLoaderProvider = classLoaderProvider;
+			this.typeFilter          = typeFilter         ;
 		}
 		
 		
@@ -96,6 +121,25 @@ public interface PersistenceTypeResolver
 		public ClassLoader getTypeResolvingClassLoader(final String typeName)
 		{
 			return this.classLoaderProvider.provideClassLoader(typeName);
+		}
+		
+		@Override
+		public Class<?> resolveType(final String typeName)
+		{
+			PersistenceForeignTypeImport.countTypeName(typeName);
+			return Persistence.resolveType(
+				typeName,
+				this.getTypeResolvingClassLoader(typeName),
+				this.substituteClassIdentifierSeparator(),
+				this.typeFilter
+			);
+		}
+		
+		@Override
+		public Class<?> tryResolveType(final String typeName)
+		{
+			PersistenceForeignTypeImport.countTypeName(typeName);
+			return Persistence.tryResolveType(typeName, this.getTypeResolvingClassLoader(typeName), this.typeFilter);
 		}
 		
 	}

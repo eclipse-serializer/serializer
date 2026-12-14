@@ -37,6 +37,7 @@ import org.eclipse.serializer.persistence.binary.types.BinaryPersistenceFoundati
 import org.eclipse.serializer.persistence.types.LoggingLegacyTypeMappingResultor;
 import org.eclipse.serializer.persistence.types.Persistence;
 import org.eclipse.serializer.persistence.types.PersistenceContextDispatcher;
+import org.eclipse.serializer.persistence.types.PersistenceForeignTypeImport;
 import org.eclipse.serializer.persistence.types.PersistenceFoundation;
 import org.eclipse.serializer.persistence.types.PersistenceIdStrategy;
 import org.eclipse.serializer.persistence.types.PersistenceManager;
@@ -48,6 +49,7 @@ import org.eclipse.serializer.persistence.types.PersistenceTypeDictionaryLoader;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDictionaryManager;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDictionaryStorer;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDictionaryView;
+import org.eclipse.serializer.persistence.types.PersistenceTypeFilter;
 import org.eclipse.serializer.persistence.types.PersistenceTypeHandlerManager;
 import org.eclipse.serializer.persistence.types.PersistenceWriteController;
 import org.eclipse.serializer.typing.KeyValue;
@@ -159,6 +161,13 @@ public class ComPersistenceAdaptorBinaryDynamic implements ComPersistenceAdaptor
 	{
 		final BinaryPersistenceFoundation<?> initFoundation = this.foundation.Clone();
 		
+		final PersistenceTypeFilter typeFilter = initFoundation.getTypeFilter();
+		if(typeFilter != null)
+		{
+			// the protocol's own message types are part of every connection, a user filter cannot know them
+			initFoundation.setTypeFilter(type -> isProtocolType(type) || typeFilter.isAllowed(type));
+		}
+		
 		initFoundation.setContextDispatcher(
 				PersistenceContextDispatcher.LocalObjectRegistration()
 			)
@@ -215,7 +224,7 @@ public class ComPersistenceAdaptorBinaryDynamic implements ComPersistenceAdaptor
 		return hostFoundation;
 	}
 
-	private PersistenceFoundation<?, ?> hostConnectionFoundation(final ComConnection connection)
+	private BinaryPersistenceFoundation<?> hostConnectionFoundation(final ComConnection connection)
 	{
 		final BinaryPersistenceFoundation<?> hostFoundation = this.hostConnectionFoundation();
 				
@@ -260,10 +269,8 @@ public class ComPersistenceAdaptorBinaryDynamic implements ComPersistenceAdaptor
 		clientFoundation.setTypeDictionaryManager(typeDictionaryManager);
 		
 		final PersistenceTypeHandlerManager<Binary> typeHandlerManager = clientFoundation.getTypeHandlerManager();
-		typeHandlerManager.initialize();
-		
-		this.ensureTypeHandlers(typeHandlerManager, protocol);
-		
+		this.initializeTypeHandlers(typeHandlerManager, protocol);
+
 		final ComPersistenceChannelBinary.Default channel = ComPersistenceChannelBinary.New(
 			connection,
 			this.bufferSizeProvider(),
@@ -277,12 +284,18 @@ public class ComPersistenceAdaptorBinaryDynamic implements ComPersistenceAdaptor
 	}
 
 
-	private void ensureTypeHandlers(final PersistenceTypeHandlerManager<Binary> typeHandlerManager, final ComProtocol protocol)
+	private void initializeTypeHandlers(final PersistenceTypeHandlerManager<Binary> typeHandlerManager, final ComProtocol protocol)
 	{
-		for (final KeyValue<Long, PersistenceTypeDefinition> entry : protocol.typeDictionary().allTypeDefinitions())
+		// the host's type dictionary is received type information, but a client trusts its host: no handler limit.
+		// initialize() creates handlers from that dictionary, so it is filtered, too.
+		PersistenceForeignTypeImport.New(Integer.MAX_VALUE).run(() ->
 		{
-			typeHandlerManager.ensureTypeHandler(entry.value());
-		}
+			typeHandlerManager.initialize();
+			for(final KeyValue<Long, PersistenceTypeDefinition> entry : protocol.typeDictionary().allTypeDefinitions())
+			{
+				typeHandlerManager.ensureTypeHandler(entry.value());
+			}
+		});
 	}
 
 	@Override
@@ -292,10 +305,9 @@ public class ComPersistenceAdaptorBinaryDynamic implements ComPersistenceAdaptor
 		final ComHost<ComConnection> parent
 	)
 	{
-		final PersistenceFoundation<?, ?>          hf  = this.hostConnectionFoundation(connection);
+		final BinaryPersistenceFoundation<?>        hf  = this.hostConnectionFoundation(connection);
 		final PersistenceManager<?>                pm  = hf.createPersistenceManager();
-		@SuppressWarnings("unchecked")
-		final PersistenceTypeHandlerManager<Binary>thm = (PersistenceTypeHandlerManager<Binary>)hf.getTypeHandlerManager();
+		final PersistenceTypeHandlerManager<Binary> thm = hf.getTypeHandlerManager();
 		
 		final ComTypeDefinitionBuilder typeDefinitionBuilder = new ComTypeDefinitionBuilder(
 			hf.getTypeDictionaryParser(),
@@ -309,7 +321,7 @@ public class ComPersistenceAdaptorBinaryDynamic implements ComPersistenceAdaptor
 			parent,
 			thm,
 			typeDefinitionBuilder,
-			this.foundation.getTypeHandlerEnsurer()
+			hf.getTypeHandlerEnsurer()
 		);
 		
 		final ComTypeMappingResolver tmr = new ComTypeMappingResolver(
@@ -349,7 +361,7 @@ public class ComPersistenceAdaptorBinaryDynamic implements ComPersistenceAdaptor
 			parent,
 			thm,
 			typeDefinitionBuilder,
-			this.foundation.getTypeHandlerEnsurer()
+			clientFoundation.getTypeHandlerEnsurer()
 		);
 		
 		final ComTypeMappingResolver tmr = new ComTypeMappingResolver
@@ -459,6 +471,13 @@ public class ComPersistenceAdaptorBinaryDynamic implements ComPersistenceAdaptor
 		);
 	}
 
+	private static boolean isProtocolType(final Class<?> type)
+	{
+		return type.getPackage() == ComMessage.class.getPackage()
+			&& ComMessage.class.isAssignableFrom(type)
+		;
+	}
+	
 	private static PersistenceTypeDictionaryLoader createNoOpDictionaryLoader()
 	{
 		return new PersistenceTypeDictionaryLoader()

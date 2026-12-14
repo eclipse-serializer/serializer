@@ -17,6 +17,7 @@ package org.eclipse.serializer.persistence.binary.java.lang;
 import org.eclipse.serializer.chars.XChars;
 import org.eclipse.serializer.persistence.binary.types.Binary;
 import org.eclipse.serializer.persistence.types.PersistenceLoadHandler;
+import org.eclipse.serializer.persistence.types.PersistenceSizedArrayLengthController;
 import org.eclipse.serializer.persistence.types.PersistenceStoreHandler;
 
 
@@ -31,6 +32,11 @@ public final class BinaryHandlerStringBuffer extends AbstractBinaryHandlerAbstra
 		return new BinaryHandlerStringBuffer();
 	}
 	
+	public static BinaryHandlerStringBuffer New(final PersistenceSizedArrayLengthController controller)
+	{
+		return new BinaryHandlerStringBuffer(controller);
+	}
+	
 	
 	
 	///////////////////////////////////////////////////////////////////////////
@@ -40,6 +46,11 @@ public final class BinaryHandlerStringBuffer extends AbstractBinaryHandlerAbstra
 	BinaryHandlerStringBuffer()
 	{
 		super(StringBuffer.class);
+	}
+	
+	BinaryHandlerStringBuffer(final PersistenceSizedArrayLengthController controller)
+	{
+		super(StringBuffer.class, controller);
 	}
 
 

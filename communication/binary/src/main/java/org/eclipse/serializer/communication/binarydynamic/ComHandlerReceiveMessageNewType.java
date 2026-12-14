@@ -17,6 +17,8 @@ package org.eclipse.serializer.communication.binarydynamic;
 import org.eclipse.serializer.collections.types.XGettingSequence;
 import org.eclipse.serializer.equality.Equalator;
 import org.eclipse.serializer.persistence.binary.types.Binary;
+import org.eclipse.serializer.persistence.types.PersistenceForeignTypeImport;
+import org.eclipse.serializer.persistence.types.PersistenceLegacyTypeHandlerWrapper;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDefinition;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDescriptionMember;
 import org.eclipse.serializer.persistence.types.PersistenceTypeHandler;
@@ -40,6 +42,7 @@ public class ComHandlerReceiveMessageNewType implements ComHandlerReceive<ComMes
 	private final PersistenceTypeHandlerManager<Binary> typeHandlerManager  ;
 	private final ComTypeDefinitionBuilder              typeDefintionBuilder;
 	private final PersistenceTypeHandlerEnsurer<Binary> typeHandlerEnsurer  ;
+	private final PersistenceForeignTypeImport          foreignTypeImport   ;
 	
 	
 	///////////////////////////////////////////////////////////////////////////
@@ -56,6 +59,7 @@ public class ComHandlerReceiveMessageNewType implements ComHandlerReceive<ComMes
 		this.typeHandlerManager         = typeHandlerManager  ;
 		this.typeDefintionBuilder       = typeDefintionBuilder;
 		this.typeHandlerEnsurer         = typeHandlerEnsurer  ;
+		this.foreignTypeImport          = typeDefintionBuilder.foreignTypeImport();
 	}
 	
 	///////////////////////////////////////////////////////////////////////////
@@ -83,7 +87,14 @@ public class ComHandlerReceiveMessageNewType implements ComHandlerReceive<ComMes
 		final String typeEntry = message.typeEntry();
 		logger.debug("received new type entry: \n {}", typeEntry);
 		
-		final XGettingSequence<PersistenceTypeDefinition> defs = this.typeDefintionBuilder.buildTypeDefinitions(typeEntry);
+		// parsing resolves the received type names
+		this.foreignTypeImport.run(() -> this.importTypeDefinitions(this.typeDefintionBuilder.buildTypeDefinitions(typeEntry)));
+	
+		return null;
+	}
+	
+	private void importTypeDefinitions(final XGettingSequence<PersistenceTypeDefinition> defs)
+	{
 		for (final PersistenceTypeDefinition ptd : defs)
 		{
 			if(ptd.type() != null)
@@ -95,12 +106,12 @@ public class ComHandlerReceiveMessageNewType implements ComHandlerReceive<ComMes
 					if(PersistenceTypeDescriptionMember.equalMembers(ptd.allMembers(), handler.allMembers(), this.memberValidator))
 					{
 						logger.trace("handler for type {}, typeId {} already registered",ptd.type(), ptd.typeId());
+						this.ensureTypeIdMapped(ptd, handler);
 					}
 					else
 					{
 						logger.trace("trying to create legacy type handler for type {}, typeId {}",ptd.type(), ptd.typeId());
-						this.typeHandlerManager.updateCurrentHighestTypeId(ptd.typeId());
-						this.typeHandlerManager.ensureLegacyTypeHandler(ptd, handler);
+						this.ensureTypeIdMapped(ptd, handler);
 					}
 				}
 				else
@@ -110,13 +121,12 @@ public class ComHandlerReceiveMessageNewType implements ComHandlerReceive<ComMes
 					if(PersistenceTypeDescriptionMember.equalMembers(ptd.allMembers(), th.allMembers(), this.memberValidator))
 					{
 						logger.trace("trying to create type handler for new type {}, typeId {}",ptd.type(), ptd.typeId());
-						this.typeHandlerManager.ensureTypeHandler(ptd.type());
+						this.ensureTypeIdMapped(ptd, this.typeHandlerManager.ensureTypeHandler(ptd.type()));
 					}
 					else
 					{
 						logger.trace("trying to create legacy type handler for new type {}, typeId {}",ptd.type(), ptd.typeId());
-						this.typeHandlerManager.updateCurrentHighestTypeId(ptd.typeId());
-						this.typeHandlerManager.ensureLegacyTypeHandler(ptd, th);
+						this.ensureTypeIdMapped(ptd, th);
 					}
 				}
 			}
@@ -126,8 +136,55 @@ public class ComHandlerReceiveMessageNewType implements ComHandlerReceive<ComMes
 				throw new ComExceptionRemoteClassNotFound(ptd.typeName());
 			}
 		}
+	}
 	
-		return null;
+	private void ensureTypeIdMapped(
+		final PersistenceTypeDefinition         typeDefinition,
+		final PersistenceTypeHandler<Binary, ?> localHandler
+	)
+	{
+		// the peer numbers its types independently: its type id must map to this type, or the
+		// registration fails if the id belongs to another type. Unmapped, data would be read with that other type.
+		final PersistenceTypeHandler<Binary, ?> mapped = this.typeHandlerManager.lookupTypeHandler(typeDefinition.typeId());
+		if(mapped != null
+			&& mapped.type() == localHandler.type()
+			&& PersistenceTypeDescriptionMember.equalMembers(typeDefinition.allMembers(), mapped.allMembers(), this.memberValidator)
+		)
+		{
+			return;
+		}
+		this.ensureLegacyTypeHandler(typeDefinition, localHandler);
+	}
+	
+	private void ensureLegacyTypeHandler(
+		final PersistenceTypeDefinition         typeDefinition,
+		final PersistenceTypeHandler<Binary, ?> currentHandler
+	)
+	{
+		// counted before the type id update, so a definition over the limit does not raise it
+		if(this.typeHandlerManager.lookupTypeHandler(typeDefinition.typeId()) == null)
+		{
+			PersistenceForeignTypeImport.countTypeHandler(typeDefinition.typeName());
+		}
+		
+		// ids below the current one are never assigned to local types again, only higher ones must be reserved
+		if(typeDefinition.typeId() > this.typeHandlerManager.currentTypeId())
+		{
+			this.typeHandlerManager.updateCurrentHighestTypeId(typeDefinition.typeId());
+		}
+		
+		// the current layout under the peer's type id is read by the current handler. The legacy mapping is
+		// for changed layouts: a handler supplying legacy handlers supplies none for its current layout.
+		if(PersistenceTypeDescriptionMember.equalMembers(typeDefinition.allMembers(), currentHandler.allMembers(), this.memberValidator))
+		{
+			this.typeHandlerManager.registerLegacyTypeHandler(
+				PersistenceLegacyTypeHandlerWrapper.New(typeDefinition, currentHandler)
+			);
+		}
+		else
+		{
+			this.typeHandlerManager.ensureLegacyTypeHandler(typeDefinition, currentHandler);
+		}
 	}
 	
 	@Override

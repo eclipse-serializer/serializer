@@ -210,8 +210,10 @@ public interface BinaryLoader extends PersistenceLoader, PersistenceLoadHandler
 			final long boundAddress = startAddress + entitiesData.limit();
 			
 			// the start of an entity always contains its length. Loading chunks do not contain gaps (negative length)
-			for(long address = startAddress; address < boundAddress; address += XMemory.get_long(address))
+			for(long address = startAddress, length; address < boundAddress; address += length)
 			{
+				validateEntityHeaderBound(address, startAddress, boundAddress);
+				length = validateEntityLength(XMemory.get_long(address), address, startAddress, boundAddress);
 				this.createBuildItem(new BinaryLoadItem(
 					Binary.toEntityContentOffset(address)
 				));
@@ -224,12 +226,53 @@ public interface BinaryLoader extends PersistenceLoader, PersistenceLoadHandler
 			final long boundAddress = startAddress + entitiesData.limit();
 			
 			// the start of an entity always contains its length. Loading chunks do not contain gaps (negative length)
-			for(long address = startAddress; address < boundAddress; address += Long.reverseBytes(XMemory.get_long(address)))
+			for(long address = startAddress, length; address < boundAddress; address += length)
 			{
+				validateEntityHeaderBound(address, startAddress, boundAddress);
+				length = validateEntityLength(
+					Long.reverseBytes(XMemory.get_long(address)), address, startAddress, boundAddress
+				);
 				this.createBuildItem(new BinaryLoadItemByteReversing(
 					Binary.toEntityContentOffset(address)
 				));
 			}
+		}
+
+		/*
+		 * The entity length comes from the (possibly untrusted) data. Every later bounds check, including the
+		 * handlers' list validations, is made against the entity's bound, so the entity must lie within the chunk.
+		 */
+		private static void validateEntityHeaderBound(
+			final long address     ,
+			final long startAddress,
+			final long boundAddress
+		)
+		{
+			if(boundAddress - address < Binary.entityHeaderLength())
+			{
+				throw new BinaryPersistenceException(
+					"Incomplete entity header at offset " + (address - startAddress)
+					+ " of a chunk of length " + (boundAddress - startAddress)
+				);
+			}
+		}
+
+		private static long validateEntityLength(
+			final long length      ,
+			final long address     ,
+			final long startAddress,
+			final long boundAddress
+		)
+		{
+			if(length < Binary.entityHeaderLength() || length > boundAddress - address)
+			{
+				throw new BinaryPersistenceException(
+					"Invalid entity length " + length + " at offset " + (address - startAddress)
+					+ " of a chunk of length " + (boundAddress - startAddress)
+				);
+			}
+
+			return length;
 		}
 		
 		// at some point, a nasty cast from ? to Object is necessary. Safety guaranteed by logic.
@@ -257,6 +300,7 @@ public interface BinaryLoader extends PersistenceLoader, PersistenceLoadHandler
 		private void createBuildItem(final BinaryLoadItem loadItem)
 		{
 			loadItem.handler = this.lookupTypeHandler(loadItem.getBuildItemTypeId());
+			validateContentLength(loadItem);
 			if((loadItem.existingInstance = this.objectRegistry.lookupObject(loadItem.getBuildItemObjectId())) == null)
 			{
 				loadItem.createdInstance = loadItem.handler.create(loadItem, this);
@@ -266,6 +310,23 @@ public interface BinaryLoader extends PersistenceLoader, PersistenceLoadHandler
 			this.putBuildItem(loadItem);
 		}
 		
+		// handlers read fixed-offset fields unchecked, so the entity must provide the type's layout
+		private static void validateContentLength(final BinaryLoadItem loadItem)
+		{
+			final long contentLength = loadItem.getBuildItemContentLength();
+			if(contentLength < loadItem.handler.membersPersistedLengthMinimum()
+				|| contentLength > loadItem.handler.membersPersistedLengthMaximum()
+			)
+			{
+				throw new BinaryPersistenceException(
+					"Entity content length " + contentLength + " of object id " + loadItem.getBuildItemObjectId()
+					+ " does not fit type " + loadItem.handler.toTypeIdentifier()
+					+ " (" + loadItem.handler.membersPersistedLengthMinimum()
+					+ ".." + loadItem.handler.membersPersistedLengthMaximum() + ")"
+				);
+			}
+		}
+
 		// CHECKSTYLE.OFF: FinalParameters: this method is just an outsourced scroll-helper
 		protected void handleAllReferences(BinaryLoadItem item)
 		{

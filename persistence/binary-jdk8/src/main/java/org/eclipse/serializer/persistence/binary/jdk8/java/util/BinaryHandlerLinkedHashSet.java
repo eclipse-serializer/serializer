@@ -51,7 +51,7 @@ public final class BinaryHandlerLinkedHashSet extends AbstractBinaryHandlerCusto
 
 	static final float getLoadFactor(final Binary bytes)
 	{
-		return bytes.read_float(BINARY_OFFSET_LOAD_FACTOR);
+		return SunJdk8Internals.boundLoadFactor(bytes.read_float(BINARY_OFFSET_LOAD_FACTOR));
 	}
 
 	static final int getElementCount(final Binary bytes)

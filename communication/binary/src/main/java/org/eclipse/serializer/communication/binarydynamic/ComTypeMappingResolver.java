@@ -24,6 +24,7 @@ import org.eclipse.serializer.com.ComException;
 import org.eclipse.serializer.communication.types.ComConnection;
 import org.eclipse.serializer.memory.XMemory;
 import org.eclipse.serializer.persistence.binary.types.Binary;
+import org.eclipse.serializer.persistence.types.PersistenceForeignTypeImport;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDefinition;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDescription;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDictionaryAssembler;
@@ -132,9 +133,12 @@ public class ComTypeMappingResolver
 	{
 		logger.debug("resolving host type mappings ");
 		
-		this.applyHostTypeMapping(
-			this.parseClientTypeDefinitions(
-				this.receiveUpdatedDefinitionsFromClient()));
+		// the import of the connection, shared with its new type messages. Parsing resolves the type names.
+		this.typeDefinitionBuilder.foreignTypeImport().run(() ->
+			this.applyHostTypeMapping(
+				this.parseClientTypeDefinitions(
+					this.receiveUpdatedDefinitionsFromClient()))
+		);
 	}
 	
 	private void sendNewTypeDefinitionsToHost(final byte[] assembledTypeDefinitions)
@@ -297,13 +301,19 @@ public class ComTypeMappingResolver
 	{
 		if(typeDefinitions != null)
 		{
-			typeDefinitions.forEach( typeDefinition -> {
+			for(final PersistenceTypeDefinition typeDefinition : typeDefinitions)
+			{
+				if(this.typeHandlerManager.lookupTypeHandler(typeDefinition.typeId()) == null)
+				{
+					PersistenceForeignTypeImport.countTypeHandler(typeDefinition.typeName());
+				}
+				
 				final PersistenceTypeHandler<Binary, ?> currentHandler = this.typeHandlerManager.lookupTypeHandler(typeDefinition.type());
 				this.typeHandlerManager.ensureLegacyTypeHandler(typeDefinition, currentHandler);
 				this.typeHandlerManager.updateCurrentHighestTypeId(typeDefinition.typeId());
 				
 				logger.trace("type mapping applied for typeId {}", typeDefinition.typeId());
-			});
+			}
 		}
 	}
 }

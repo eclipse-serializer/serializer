@@ -90,8 +90,10 @@ public final class BinaryHandlerInetSocketAddress extends CustomBinaryHandler<In
 		final int         port     = this.port.read_int(data);
 		
 		// sadly, there is no way of directly copying the weirdly written class.
+		// No stored address means it was unresolved: resolving the stored host name would look up a name chosen by
+		// whoever wrote the data, and would load another instance than the stored one.
 		final InetSocketAddress copyDummy = address == null
-			? new InetSocketAddress(hostname, port)
+			? InetSocketAddress.createUnresolved(hostname, port)
 			: new InetSocketAddress(address, port)
 		;
 		XReflect.copyFields(copyDummy, instance);

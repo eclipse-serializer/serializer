@@ -26,8 +26,10 @@ import java.util.function.Function;
 import org.eclipse.serializer.Serializer.Default.SerializerStorer;
 import org.eclipse.serializer.collections.types.XGettingSequence;
 import org.eclipse.serializer.memory.XMemory;
+import org.eclipse.serializer.persistence.binary.exceptions.BinaryPersistenceException;
 import org.eclipse.serializer.persistence.binary.types.Binary;
 import org.eclipse.serializer.persistence.binary.types.ChunksWrapper;
+import org.eclipse.serializer.persistence.types.PersistenceForeignTypeImport;
 import org.eclipse.serializer.persistence.types.PersistenceManager;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDefinition;
 import org.eclipse.serializer.persistence.types.Storer;
@@ -45,6 +47,35 @@ import org.slf4j.Logger;
  * <p>
  * The included type information can be configured by suppling a {@link SerializerTypeInfoStrategy}
  * using a {@link SerializerTypeInfoStrategyCreator} to the {@link SerializerFoundation}.
+ * <p>
+ * <b>Data from untrusted sources:</b> deserializing imports the type information the sender included. Without a
+ * type filter, the sender decides which classes on the receiver's class path are initialized and instantiated,
+ * and their {@code hashCode}, {@code equals} or {@code compareTo} methods may be called with field values the
+ * sender chose. Data from a source that is not trusted requires a
+ * {@link org.eclipse.serializer.persistence.types.PersistenceTypeFilter}, set on the foundation before the
+ * serializer is created:
+ * <pre>{@code
+ * Serializer<byte[]> serializer = TypedSerializer.Bytes(
+ *     SerializerFoundation.New().setTypeFilter(
+ *         PersistenceTypeFilter.New(ObjectInputFilter.Config.createFilter("com.example.dto.*;!*"))
+ *     )
+ * );
+ * }</pre>
+ * With or without a filter, received type information is bounded:
+ * <ul>
+ * <li>type ids must lie in a range far below the type id bound, see
+ * {@link org.eclipse.serializer.persistence.types.Persistence#validateForeignTypeId(long)},</li>
+ * <li>the nesting depth of type definitions is bounded,</li>
+ * <li>the type handlers one serializer instance creates for received type information are bounded, see
+ * {@link org.eclipse.serializer.persistence.types.Persistence#maximumForeignTypeHandlerCount()},</li>
+ * <li>the distinct received type names are bounded for the whole JVM, see
+ * {@link org.eclipse.serializer.persistence.types.Persistence#maximumForeignTypeNameCount()}.</li>
+ * </ul>
+ * Every sender assigns its type ids independently. Type information using a type id that the receiver already
+ * uses for another type is rejected, so an instance receiving from several senders fails rather than reading data
+ * with the wrong type. One instance should receive from one sender, or from senders that share their type ids.
+ * Importing type information raises the receiver's type id counter to the highest received type id, so type ids the
+ * receiver assigns to its own new types afterwards may lie outside the range other peers accept.
  *
  * @param <M> the medium type
  */
@@ -178,6 +209,13 @@ public interface TypedSerializer<M> extends Serializer<M>
 						
 			while(bb.hasRemaining()) {
 				final int contentSize = bb.getInt();
+				// checked before allocating: the size comes from the payload
+				if(contentSize < 0 || contentSize > bb.remaining())
+				{
+					throw new BinaryPersistenceException(
+						"Invalid chunk size " + contentSize + ", remaining bytes: " + bb.remaining()
+					);
+				}
 				final ByteBuffer contentBuffer = XMemory.allocateDirectNative(contentSize);
 				contentBuffer.put(bytes, bb.position(), contentSize);
 				bb.position(bb.position() + contentSize);
@@ -237,9 +275,10 @@ public interface TypedSerializer<M> extends Serializer<M>
 		private Binary                                output                     ;
 		private TypeDefinitionBuilder                 typeDefintionBuilder       ;
 		private TypeDefinitionImporter                typeDefinitionImporter     ;
+		private PersistenceForeignTypeImport          foreignTypeImport          ;
 		private SerializerTypeInfoStrategy			  typeInfoStrategy           ;
 		private TypeInfoCache                         typeInfoCache              ;
-		private long                                  lastTypeInfoImportTimeStamp;
+		private byte[]                                lastImportedTypeInfo       ;
 				
 				
 		Default(
@@ -327,28 +366,88 @@ public interface TypedSerializer<M> extends Serializer<M>
 			//skip byteOder byte, not needed here
 			in.buffers()[0].position(XMemory.byteSize_byte());
 			final int typeInfoCount = in.buffers()[0].getInt();
-			final long typeInfoTimeStamp = in.buffers()[0].getLong();
 			
-			if(typeInfoCount > 0 && this.lastTypeInfoImportTimeStamp < typeInfoTimeStamp)
+			// The time stamp in the header does not identify type information: senders choose it independently,
+			// so another sender may use the same one. Only identical type information is skipped.
+			if(typeInfoCount > 0 && !this.isLastImportedTypeInfo(in.buffers(), 1, typeInfoCount + 1))
 			{
 				logger.debug("importing type information from input");
 				
+				final byte[] typeInfoBytes = copyContent(in.buffers(), 1, typeInfoCount + 1);
 				this.input = ChunksWrapper.New(Arrays.copyOfRange(in.buffers(), 1, typeInfoCount + 1));
 				final SerializerTypeInfo typeInfo = (SerializerTypeInfo)this.persistenceManager.get();
 							
-				for (final String type : typeInfo.getSerializedTypes())
+				// parsing resolves the received type names
+				this.foreignTypeImport.run(() ->
 				{
-					final XGettingSequence<PersistenceTypeDefinition> typeDefs = this.typeDefintionBuilder.buildTypeDefinitions(type);
-					this.typeDefinitionImporter.importTypeDefinitions(typeDefs);
-				}
+					for(final String type : typeInfo.getSerializedTypes())
+					{
+						final XGettingSequence<PersistenceTypeDefinition> typeDefs = this.typeDefintionBuilder.buildTypeDefinitions(type);
+						this.typeDefinitionImporter.importTypeDefinitions(typeDefs);
+					}
+				});
 				
-				this.lastTypeInfoImportTimeStamp = typeInfoTimeStamp;
+				this.lastImportedTypeInfo = typeInfoBytes;
 			}
 			
 			this.input = ChunksWrapper.New(Arrays.copyOfRange(in.buffers(), typeInfoCount + 1, in.buffers().length));
 			final T content = (T)this.persistenceManager.get();
 			
 			return content;
+		}
+		
+		// a chunk's content is the range before its limit, as the loader reads it
+		private boolean isLastImportedTypeInfo(final ByteBuffer[] buffers, final int from, final int bound)
+		{
+			final byte[] last = this.lastImportedTypeInfo;
+			if(last == null)
+			{
+				return false;
+			}
+			
+			long length = 0;
+			for(int i = from; i < bound; i++)
+			{
+				length += buffers[i].limit();
+			}
+			if(length != last.length)
+			{
+				return false;
+			}
+			
+			int offset = 0;
+			for(int i = from; i < bound; i++)
+			{
+				final int count = buffers[i].limit();
+				if(!buffers[i].duplicate().position(0).equals(ByteBuffer.wrap(last, offset, count)))
+				{
+					return false;
+				}
+				offset += count;
+			}
+			
+			return true;
+		}
+		
+		private static byte[] copyContent(final ByteBuffer[] buffers, final int from, final int bound)
+		{
+			int length = 0;
+			for(int i = from; i < bound; i++)
+			{
+				length = Math.addExact(length, buffers[i].limit());
+			}
+			
+			final byte[] bytes = new byte[length];
+			int offset = 0;
+			for(int i = from; i < bound; i++)
+			{
+				final ByteBuffer source = buffers[i].duplicate().position(0);
+				final int        count  = source.remaining();
+				source.get(bytes, offset, count);
+				offset += count;
+			}
+			
+			return bytes;
 		}
 		
 		@Override
@@ -394,9 +493,11 @@ public interface TypedSerializer<M> extends Serializer<M>
 					this.foundation.getTypeDescriptionResolverProvider()
 				);
 				
+				this.foreignTypeImport      = PersistenceForeignTypeImport.New();
 				this.typeDefinitionImporter = new TypeDefinitionImporter.Default(
 					this.foundation.getTypeHandlerManager(),
-					this.foundation.getTypeHandlerEnsurer()
+					this.foundation.getTypeHandlerEnsurer(),
+					this.foreignTypeImport
 				);
 			}
 			else

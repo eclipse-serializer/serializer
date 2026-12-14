@@ -18,9 +18,11 @@ import static org.eclipse.serializer.util.X.notNull;
 
 import org.eclipse.serializer.persistence.binary.types.AbstractBinaryHandlerCustomValueFixedLength;
 import org.eclipse.serializer.persistence.binary.types.Binary;
+import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionTypeHandlerConsistencyUnhandledTypeId;
 import org.eclipse.serializer.persistence.types.PersistenceLoadHandler;
 import org.eclipse.serializer.persistence.types.PersistenceStoreHandler;
 import org.eclipse.serializer.persistence.types.PersistenceTypeDefinition;
+import org.eclipse.serializer.persistence.types.PersistenceTypeHandler;
 import org.eclipse.serializer.persistence.types.PersistenceTypeHandlerManager;
 import org.eclipse.serializer.reference.Referencing;
 
@@ -105,15 +107,22 @@ public final class BinaryHandlerClass extends AbstractBinaryHandlerCustomValueFi
 	{
 		final long typeId = binaryState(data);
 		
-		final PersistenceTypeDefinition typeDefinition = this.typeHandlerManager.get()
-			.typeDictionary()
-			.lookupTypeById(typeId)
-		;
+		final PersistenceTypeHandlerManager<Binary> manager = this.typeHandlerManager.get();
+		final PersistenceTypeDefinition typeDefinition = manager.typeDictionary().lookupTypeById(typeId);
+		if(typeDefinition != null)
+		{
+			// can be null for unmapped legacy types. Nothing to do about that, here. Let application logic decide/react.
+			return typeDefinition.type();
+		}
 		
-		// can be null for unmapped legacy types. Nothing to do about that, here. Let application logic decide/react.
-		final Class<?> resolvedInstance = typeDefinition.type();
+		// type ids of received type information mapped to a local type have a handler, but no dictionary entry
+		final PersistenceTypeHandler<Binary, ?> mappedHandler = manager.lookupTypeHandler(typeId);
+		if(mappedHandler != null)
+		{
+			return mappedHandler.type();
+		}
 		
-		return resolvedInstance;
+		throw new PersistenceExceptionTypeHandlerConsistencyUnhandledTypeId(typeId);
 	}
 	
 	

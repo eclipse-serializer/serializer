@@ -14,6 +14,7 @@ package org.eclipse.serializer.persistence.types;
  * #L%
  */
 
+import static org.eclipse.serializer.util.X.mayNull;
 import static org.eclipse.serializer.util.X.notNull;
 
 import java.util.function.Consumer;
@@ -21,6 +22,7 @@ import java.util.function.Consumer;
 import org.eclipse.serializer.chars.XChars;
 import org.eclipse.serializer.entity.Entity;
 import org.eclipse.serializer.persistence.exceptions.PersistenceException;
+import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionTypeNotAllowed;
 import org.eclipse.serializer.persistence.exceptions.PersistenceExceptionTypeNotPersistable;
 import org.eclipse.serializer.reflect.XReflect;
 import org.eclipse.serializer.typing.LambdaTypeRecognizer;
@@ -97,7 +99,46 @@ extends PersistenceTypeHandlerIterable<D>, PersistenceDataTypeHolder<D>
 			notNull(typeAnalyzer)               ,
 			notNull(lambdaTypeRecognizer)       ,
 			notNull(abstractTypeHandlerSearcher),
-			notNull(typeHandlerCreator)
+			notNull(typeHandlerCreator)         ,
+			null
+		);
+	}
+	
+	/**
+	 * Like {@link #New(Class, PersistenceCustomTypeHandlerRegistry, PersistenceTypeAnalyzer, LambdaTypeRecognizer,
+	 * PersistenceAbstractTypeHandlerSearcher, PersistenceTypeHandlerCreator)}, but while received type information is
+	 * imported (see {@link PersistenceForeignTypeImport}), it rejects a type the type filter does not accept, unless
+	 * the type is never instantiated and declares no type handler provider method.
+	 *
+	 * @param <D>                         the data target type.
+	 * @param dataType                    the data class.
+	 * @param customTypeHandlerRegistry   registry consulted for predefined / custom handlers.
+	 * @param typeAnalyzer                identifies unpersistable types and collects persistable fields.
+	 * @param lambdaTypeRecognizer        identifies lambda classes.
+	 * @param abstractTypeHandlerSearcher resolves "abstract type" mappings.
+	 * @param typeHandlerCreator          falls back here for constructed handlers.
+	 * @param typeFilter                  the effective type filter, or {@code null} for none.
+	 *
+	 * @return a new ensurer.
+	 */
+	public static <D> PersistenceTypeHandlerEnsurer.Default<D> New(
+		final Class<D>                                  dataType                   ,
+		final PersistenceCustomTypeHandlerRegistry<D>   customTypeHandlerRegistry  ,
+		final PersistenceTypeAnalyzer                   typeAnalyzer               ,
+		final LambdaTypeRecognizer                      lambdaTypeRecognizer       ,
+		final PersistenceAbstractTypeHandlerSearcher<D> abstractTypeHandlerSearcher,
+		final PersistenceTypeHandlerCreator<D>          typeHandlerCreator         ,
+		final PersistenceTypeFilter                     typeFilter
+	)
+	{
+		return new PersistenceTypeHandlerEnsurer.Default<>(
+			notNull(dataType)                   ,
+			notNull(customTypeHandlerRegistry)  ,
+			notNull(typeAnalyzer)               ,
+			notNull(lambdaTypeRecognizer)       ,
+			notNull(abstractTypeHandlerSearcher),
+			notNull(typeHandlerCreator)         ,
+			mayNull(typeFilter)
 		);
 	}
 
@@ -114,6 +155,7 @@ extends PersistenceTypeHandlerIterable<D>, PersistenceDataTypeHolder<D>
 		final LambdaTypeRecognizer                      lambdaTypeRecognizer       ;
 		final PersistenceAbstractTypeHandlerSearcher<D> abstractTypeHandlerSearcher;
 		final PersistenceTypeHandlerCreator<D>          typeHandlerCreator         ;
+		final PersistenceTypeFilter                     typeFilter                 ;
 
 
 
@@ -127,7 +169,8 @@ extends PersistenceTypeHandlerIterable<D>, PersistenceDataTypeHolder<D>
 			final PersistenceTypeAnalyzer                   typeAnalyzer               ,
 			final LambdaTypeRecognizer                      lambdaTypeRecognizer       ,
 			final PersistenceAbstractTypeHandlerSearcher<D> abstractTypeHandlerSearcher,
-			final PersistenceTypeHandlerCreator<D>          typeHandlerCreator
+			final PersistenceTypeHandlerCreator<D>          typeHandlerCreator         ,
+			final PersistenceTypeFilter                     typeFilter
 		)
 		{
 			super(dataType);
@@ -136,6 +179,7 @@ extends PersistenceTypeHandlerIterable<D>, PersistenceDataTypeHolder<D>
 			this.lambdaTypeRecognizer        = lambdaTypeRecognizer       ;
 			this.abstractTypeHandlerSearcher = abstractTypeHandlerSearcher;
 			this.typeHandlerCreator          = typeHandlerCreator         ;
+			this.typeFilter                  = typeFilter                 ;
 		}
 
 
@@ -148,6 +192,8 @@ extends PersistenceTypeHandlerIterable<D>, PersistenceDataTypeHolder<D>
 		public <T> PersistenceTypeHandler<D, ? super T> ensureTypeHandler(final Class<T> type)
 			throws PersistenceExceptionTypeNotPersistable
 		{
+			this.validateForeignTypeImport(type);
+			
 			final PersistenceTypeHandler<D, ? super T> providedHandler = this.searchProvidedTypeHandler(type);
 			if(providedHandler != null)
 			{
@@ -318,6 +364,24 @@ extends PersistenceTypeHandlerIterable<D>, PersistenceDataTypeHolder<D>
 		protected <T> PersistenceTypeHandler<D, ? super T> lookupAbstractTypeHandler(final Class<T> type)
 		{
 			return this.abstractTypeHandlerSearcher.searchAbstractTypeHandler(type, this.customTypeHandlerRegistry);
+		}
+		
+		private void validateForeignTypeImport(final Class<?> type)
+		{
+			if(this.typeFilter == null
+				|| !PersistenceForeignTypeImport.isActive()
+				|| Persistence.isTypeAllowed(type, this.typeFilter)
+			)
+			{
+				return;
+			}
+			
+			// a handler initializes its type and makes it known, also for a field type of an accepted type.
+			// A never instantiated type is not initialized, unless its handler provider method is called.
+			if(!Persistence.isNeverInstantiated(type) || Persistence.declaresTypeHandlerProvider(type))
+			{
+				throw new PersistenceExceptionTypeNotAllowed(type.getName());
+			}
 		}
 		
 		protected <T> PersistenceTypeHandler<D, ? super T> searchProvidedTypeHandler(final Class<T> type)

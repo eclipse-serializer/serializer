@@ -16,6 +16,7 @@ package org.eclipse.serializer;
 
 import org.eclipse.serializer.persistence.binary.types.Binary;
 import org.eclipse.serializer.persistence.types.PersistenceManager;
+import org.eclipse.serializer.persistence.types.PersistenceSizedArrayLengthController;
 import org.eclipse.serializer.reference.Reference;
 import org.eclipse.serializer.util.X;
 
@@ -33,7 +34,11 @@ public interface ObjectCopier extends Closeable
 	
 	public static ObjectCopier New()
 	{
-		return new Default(SerializerFoundation.New());
+		// copies in-process objects, so their capacities (e.g. a LimitList's limit) are kept as they are
+		return new Default(
+			SerializerFoundation.New()
+				.setSizedArrayLengthController(PersistenceSizedArrayLengthController.Unrestricted())
+		);
 	}
 	
 	public static ObjectCopier New(final SerializerFoundation<?> foundation)

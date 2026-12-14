@@ -107,6 +107,29 @@ public final class SunJdk8Internals
 		return getLoadFactor(map);
 	}
 
+	/**
+	 * Lower bound for a load factor read from persisted data. The hash table of a JDK hash collection grows
+	 * to about {@code elementCount / loadFactor} slots, so a tiny positive load factor (which the JDK
+	 * constructors accept) would size the table of a few entries at up to 2^30 slots.
+	 */
+	static final float MINIMUM_LOAD_FACTOR = 0.1f;
+
+	/**
+	 * Returns a load factor to create a hash collection with: a positive persisted load factor below
+	 * {@link #MINIMUM_LOAD_FACTOR} is raised to that bound, all other values (including NaN and non-positive
+	 * values, which the JDK constructors reject themselves) are returned unchanged.
+	 *
+	 * @param loadFactor the load factor read from persisted data
+	 * @return the bounded load factor
+	 */
+	public static float boundLoadFactor(final float loadFactor)
+	{
+		return loadFactor > 0f && loadFactor < MINIMUM_LOAD_FACTOR
+			? MINIMUM_LOAD_FACTOR
+			: loadFactor
+		;
+	}
+
 	public static float getLoadFactor(final HashMap<?, ?> hashMap)
 	{
 		// must check not null here explictely to prevent VM crashes

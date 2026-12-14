@@ -555,6 +555,7 @@ public interface PersistenceTypeHandlerManager<D> extends PersistenceTypeManager
 					return casted;
 				}
 				
+				PersistenceForeignTypeImport.countTypeHandler(typeDef.typeName());
 				final PersistenceUnreachableTypeHandler<D, T> newHandler =
 					this.unreachableTypeHandlerCreator.createUnreachableTypeHandler(typeDef)
 				;
@@ -751,6 +752,7 @@ public interface PersistenceTypeHandlerManager<D> extends PersistenceTypeManager
 				PersistenceTypeHandler<D, ? super T> typeHandler;
 				if((typeHandler = this.typeHandlerRegistry.lookupTypeHandler(type)) == null)
 				{
+					PersistenceForeignTypeImport.countTypeHandler(type.getName());
 					typeHandler = this.typeHandlerProvider.provideTypeHandler(type);
 					this.registerTypeHandler(type, typeHandler);
 				}

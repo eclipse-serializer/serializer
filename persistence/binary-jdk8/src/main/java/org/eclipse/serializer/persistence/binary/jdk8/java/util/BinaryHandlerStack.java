@@ -113,7 +113,7 @@ public final class BinaryHandlerStack extends AbstractBinaryHandlerCustomIterabl
 	{
 		// instance must be cleared and capacity-ensured in case an existing instance gets updated.
 		instance.clear();
-		instance.ensureCapacity(bytes.getSizedArrayLength(BINARY_OFFSET_SIZED_ARRAY));
+		instance.ensureCapacity(this.determineArrayLength(bytes, BINARY_OFFSET_SIZED_ARRAY));
 		
 		final int size = bytes.updateSizedArrayObjectReferences(
 			BINARY_OFFSET_SIZED_ARRAY,

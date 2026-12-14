@@ -230,6 +230,18 @@ public interface PersistenceTypeDescriptionResolver extends PersistenceTypeResol
 		{
 			return this.typeResolver.getTypeResolvingClassLoader(typeName);
 		}
+		
+		@Override
+		public Class<?> resolveType(final String typeName)
+		{
+			return this.typeResolver.resolveType(typeName);
+		}
+		
+		@Override
+		public Class<?> tryResolveType(final String typeName)
+		{
+			return this.typeResolver.tryResolveType(typeName);
+		}
 				
 		@Override
 		public String resolveRuntimeTypeName(final PersistenceTypeDescription typeDescription)
