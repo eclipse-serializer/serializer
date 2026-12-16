@@ -14,7 +14,12 @@ package test.eclipse.serializer.sampler.layeredentities;
  * #L%
  */
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
@@ -57,6 +62,15 @@ public class HumanGeneratorTest
     void human_updater_present_test()
     {
         assertNotNull(HumanUpdater.class);
+    }
+
+    @Test
+    void human_data_field_order_test()
+    {
+        final List<String> fieldNames = Arrays.stream(HumanData.class.getDeclaredFields())
+            .map(field -> field.getName())
+            .collect(Collectors.toList());
+        assertEquals(List.of("address", "partner", "name"), fieldNames);
     }
 
 

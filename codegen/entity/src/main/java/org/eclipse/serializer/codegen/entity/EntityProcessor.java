@@ -177,6 +177,14 @@ public class EntityProcessor extends AbstractProcessor
 	{
 		final Set<ExecutableElement> potentialMemberMethods = new LinkedHashSet<>();
 		this.collectPotentialMemberMethods(entityTypeElement, potentialMemberMethods);
+		
+		// Default methods must take part in override resolution, but are not stored themselves.
+		final Set<ExecutableElement> allMethods = new LinkedHashSet<>(potentialMemberMethods);
+		potentialMemberMethods.removeIf(method ->
+			!method.getModifiers().contains(Modifier.ABSTRACT)
+				|| this.overridesObjectMethod(method)
+				|| this.isOverwritten(method, allMethods)
+		);
 		potentialMemberMethods.forEach(this::validateMemberMethod);
 		
 		final DeclaredType        entityType     = (DeclaredType)entityTypeElement.asType();
@@ -207,7 +215,7 @@ public class EntityProcessor extends AbstractProcessor
 		typeElement.getEnclosedElements().stream()
 			.filter(e -> e.getKind() == ElementKind.METHOD)
 			.map(ExecutableElement.class::cast)
-			.filter(method -> this.isPotentialMemberMethod(method, members))
+			.filter(method -> !method.getModifiers().contains(Modifier.STATIC))
 			.forEach(members::add);
 		
 		typeElement.getInterfaces().stream()
@@ -219,16 +227,6 @@ public class EntityProcessor extends AbstractProcessor
 			.forEach(element -> this.collectPotentialMemberMethods(element, members));
 	}
 	
-	private boolean isPotentialMemberMethod(
-		final ExecutableElement method,
-		final Collection<ExecutableElement> methods)
-	{
-		return !method.isDefault()
-			&& !method.getModifiers().contains(Modifier.STATIC)
-			&& !this.isOverwritten(method, methods)
-			&& !this.overridesObjectMethod(method);
-	}
-	
 	private boolean isOverwritten(
 		final ExecutableElement overridden,
 		final Collection<ExecutableElement> methods)
@@ -236,8 +234,7 @@ public class EntityProcessor extends AbstractProcessor
 		final Elements elements = this.processingEnv.getElementUtils();
 		return methods.stream()
 			.filter(overrider -> overridden != overrider
-				&& (elements.overrides(overrider, overridden, (TypeElement)overrider.getEnclosingElement())
-					|| elements.overrides(overridden, overrider, (TypeElement)overridden.getEnclosingElement())))
+				&& elements.overrides(overrider, overridden, (TypeElement)overrider.getEnclosingElement()))
 			.findAny()
 			.isPresent();
 	}

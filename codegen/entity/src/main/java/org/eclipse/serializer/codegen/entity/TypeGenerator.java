@@ -90,15 +90,15 @@ abstract class TypeGenerator
 		if(memberTypesUsed)
 		{
 			members.forEach(m -> m.typeName = this.addImport(m.type));
-			final int maxTypeNameLength = members.stream().mapToInt(m -> m.typeName.length()).max().getAsInt();
+			final int maxTypeNameLength = members.stream().mapToInt(m -> m.typeName.length()).max().orElse(0);
 			members.forEach(m -> {
 				m.paddedTypeName = this.rpad(m.typeName, maxTypeNameLength);
 				m.throwsClause   = this.createThrowsClause(m);
 			});
 		}
 		
-		final int maxMethodNameLength = members.stream().mapToInt(m -> m.methodName.length()).max().getAsInt();
-		final int maxNameLength       = members.stream().mapToInt(m -> m.name.length()).max().getAsInt();
+		final int maxMethodNameLength = members.stream().mapToInt(m -> m.methodName.length()).max().orElse(0);
+		final int maxNameLength       = members.stream().mapToInt(m -> m.name.length()).max().orElse(0);
 		members.forEach(m -> {
 			m.paddedMethodName = this.rpad(m.methodName, maxMethodNameLength);
 			m.paddedName       = this.rpad(m.name, maxNameLength);
