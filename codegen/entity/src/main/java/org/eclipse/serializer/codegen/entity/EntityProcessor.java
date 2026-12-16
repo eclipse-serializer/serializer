@@ -16,8 +16,10 @@ package org.eclipse.serializer.codegen.entity;
  */
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -173,14 +175,16 @@ public class EntityProcessor extends AbstractProcessor
 	
 	private void generateTypes(final TypeElement entityTypeElement)
 	{
-		// Let javac resolve inherited/default overrides before selecting stored properties.
-		final List<ExecutableElement> potentialMemberMethods = this.processingEnv.getElementUtils()
-			.getAllMembers(entityTypeElement).stream()
-			.filter(element -> element.getKind() == ElementKind.METHOD)
-			.map(ExecutableElement.class::cast)
-			.filter(method -> method.getModifiers().contains(Modifier.ABSTRACT)
-				&& !this.overridesObjectMethod(method))
-			.collect(Collectors.toList());
+		final Set<ExecutableElement> potentialMemberMethods = new LinkedHashSet<>();
+		this.collectPotentialMemberMethods(entityTypeElement, potentialMemberMethods);
+		
+		// Default methods must take part in override resolution, but are not stored themselves.
+		final Set<ExecutableElement> allMethods = new LinkedHashSet<>(potentialMemberMethods);
+		potentialMemberMethods.removeIf(method ->
+			!method.getModifiers().contains(Modifier.ABSTRACT)
+				|| this.overridesObjectMethod(method)
+				|| this.isOverwritten(method, allMethods)
+		);
 		potentialMemberMethods.forEach(this::validateMemberMethod);
 		
 		final DeclaredType        entityType     = (DeclaredType)entityTypeElement.asType();
@@ -202,6 +206,37 @@ public class EntityProcessor extends AbstractProcessor
 			typeGenerators.add(new TypeGeneratorAppendableType(this, entityTypeElement, members));
 		}
 		typeGenerators.forEach(TypeGenerator::generateType);
+	}
+	
+	private void collectPotentialMemberMethods(
+		final TypeElement typeElement,
+		final Set<ExecutableElement> members)
+	{
+		typeElement.getEnclosedElements().stream()
+			.filter(e -> e.getKind() == ElementKind.METHOD)
+			.map(ExecutableElement.class::cast)
+			.filter(method -> !method.getModifiers().contains(Modifier.STATIC))
+			.forEach(members::add);
+		
+		typeElement.getInterfaces().stream()
+			.filter(type -> type.getKind() == TypeKind.DECLARED)
+			.map(DeclaredType.class::cast)
+			.map(DeclaredType::asElement)
+			.map(TypeElement.class::cast)
+			.filter(element -> !element.getQualifiedName().contentEquals(Entity.class.getName()))
+			.forEach(element -> this.collectPotentialMemberMethods(element, members));
+	}
+	
+	private boolean isOverwritten(
+		final ExecutableElement overridden,
+		final Collection<ExecutableElement> methods)
+	{
+		final Elements elements = this.processingEnv.getElementUtils();
+		return methods.stream()
+			.filter(overrider -> overridden != overrider
+				&& elements.overrides(overrider, overridden, (TypeElement)overrider.getEnclosingElement()))
+			.findAny()
+			.isPresent();
 	}
 	
 	private boolean overridesObjectMethod(

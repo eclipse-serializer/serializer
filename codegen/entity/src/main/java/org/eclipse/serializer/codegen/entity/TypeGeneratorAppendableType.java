@@ -108,7 +108,14 @@ class TypeGeneratorAppendableType extends TypeGenerator
 			this.add(m.name).add(" = \")").newline()
 				.tab(4).add(".add(this.").add(varName).add(".").add(m.methodName).add("())").newline();
 		}
-		this.tab(4).add(".add(']');").newline();
+		if(first)
+		{
+			this.add(";").newline();
+		}
+		else
+		{
+			this.tab(4).add(".add(']');").newline();
+		}
 		this.tab(2).add("}").newline();
 		this.tab().add("}").newline();
 		this.add("}");

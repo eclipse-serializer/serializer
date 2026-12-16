@@ -78,14 +78,18 @@ class TypeGeneratorHashEqualatorType extends TypeGenerator
 		
 		// static methods
 		this.addImport(X.class);
+		final String equalsExpression = this.members.isEmpty()
+			? "true"
+			: this.members.stream()
+				.map(m -> "X.equal(" + varName1 + "." + m.paddedMethodName + "(), "
+					+ varName2 + "." + m.paddedMethodName + "())")
+				.collect(Collectors.joining(VarString.New(System.lineSeparator()).tab(4).add("&& ").toString()));
+		
 		this.tab(2).add("public static boolean equals(final ").add(this.entityName).add(typeParametersCode)
 			.blank().add(varName1).add(", final ").add(this.entityName).add(typeParametersCode)
 			.blank().add(varName2).add(")").newline()
 			.tab(2).add("{").newline()
-			.tab(3).add("return ").add(this.members.stream()
-				.map(m -> "X.equal(" + varName1 + "." + m.paddedMethodName + "(), "
-					+ varName2 + "." + m.paddedMethodName + "())")
-				.collect(Collectors.joining(VarString.New(System.lineSeparator()).tab(4).add("&& ").toString())))
+			.tab(3).add("return ").add(equalsExpression)
 			.newline().tab(3).add(";").newline()
 			.tab(2).add("}").newline().newline();
 		this.tab(2).add("public static int hashCode(final ").add(this.entityName).add(typeParametersCode)
